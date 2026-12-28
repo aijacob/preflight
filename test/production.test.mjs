@@ -81,6 +81,56 @@ test('Terraform state and deploys without tests', async () => {
   await has('ci/deploy-without-tests', { 'package.json': p, '.github/workflows/d.yml': flow('') }, { 'package.json': p, '.github/workflows/d.yml': flow('      - run: npm test\n') });
 });
 
+test('uploads on a disk that is wiped', async () => {
+  const p = pkg({ express: '5.1.0', multer: '2.0.0' });
+  const code = "import multer from 'multer';\nconst up = multer({ dest: 'uploads/' });\n";
+  const docker = 'FROM node:22-slim\nUSER node\nCMD ["node", "server.js"]\n';
+  await has('production/files-on-local-disk', { 'package.json': p, Dockerfile: docker, 'server.js': code }, { 'package.json': p, Dockerfile: docker, 'server.js': code, 'compose.yaml': 'services:\n  app:\n    build: .\n    volumes:\n      - uploads:/app/uploads\n' });
+  await has('production/files-on-local-disk', { 'package.json': p, 'vercel.json': '{}', 'api/up.js': code }, { 'package.json': p, 'vercel.json': '{}', 'api/up.js': code.replace('uploads/', '/tmp/up') });
+});
+
+test('Express 4: an async handler that fails takes the server down', async () => {
+  const app = "import express from 'express';\nconst app = express();\napp.get('/a', auth, async (req, res) => {\n  res.json(await load(req.query.id));\n});\n";
+  await has('production/async-route-crash', { 'package.json': pkg({ express: '^4.21.0' }), 'server.js': app }, { 'package.json': pkg({ express: '^5.1.0' }), 'server.js': app });
+  await has('production/async-route-crash', { 'package.json': pkg({ express: '4.21.0' }), 'server.js': app }, { 'package.json': pkg({ express: '4.21.0' }), 'server.js': app.replace('res.json(await load(req.query.id));', 'try { res.json(await load(1)); } catch (e) { next(e); }') });
+  await has('production/async-route-crash', { 'package.json': pkg({ express: '4.21.0' }), 'server.js': app }, { 'package.json': pkg({ express: '4.21.0', 'express-async-errors': '3.1.1' }), 'server.js': app });
+});
+
+test('a server page that fetches its own API', async () => {
+  const page = (x) => `export default async function P() {\n  const r = await fetch(${x}, { signal: AbortSignal.timeout(5000) });\n}\n`;
+  await has('production/server-calls-itself', { 'package.json': pkg({ next: '15.5.9' }), 'app/page.tsx': page('`${process.env.NEXT_PUBLIC_APP_URL}/api/posts`') }, { 'package.json': pkg({ next: '15.5.9' }), 'app/page.tsx': page('`${process.env.CMS_URL}/api/posts`') });
+});
+
+test('Supabase: functions that run any SQL, views on the login table, slow policies', async () => {
+  const sb = (sql) => ({ 'package.json': pkg({ '@supabase/supabase-js': '2.50.0' }), 'supabase/migrations/1.sql': sql });
+  const fn = (body, more = '') => `create or replace function public.exec_sql(query text) returns void language plpgsql ${more} as $$ begin ${body} end $$;\n`;
+  await has('database/function-runs-any-sql', sb(fn('execute query;', 'security definer')), sb(fn('insert into logs (q) values (query);', 'security definer')));
+  await has('database/function-runs-any-sql', sb(fn('execute query;', 'security definer')), sb(`${fn('execute query;', 'security definer')}revoke execute on function public.exec_sql(text) from public, anon, authenticated;\n`));
+  assert.equal(byRule(await run(sb(fn('execute query;', 'security definer'))), 'database/function-runs-any-sql')[0].severity, 'critical');
+  assert.equal(byRule(await run(sb(fn('execute query;'))), 'database/function-runs-any-sql')[0].severity, 'medium');
+  await has('database/auth-users-exposed', sb('create view public.people as select id, email from auth.users;'), sb('create view public.people with (security_invoker = on) as select id, email from auth.users;'));
+  const table = 'create table public.notes (id bigint primary key, user_id uuid);\nalter table public.notes enable row level security;\ncreate index n on public.notes (user_id);\n';
+  await has('database/policy-slow-per-row', sb(`${table}create policy "own" on public.notes for select using (auth.uid() = user_id);`), sb(`${table}create policy "own" on public.notes for select using ((select auth.uid()) = user_id);`));
+});
+
+test('a policy that a later migration dropped is no longer reported', async () => {
+  const p = pkg({ '@supabase/supabase-js': '2.50.0' });
+  const open = 'create table public.orders (id bigint primary key);\nalter table public.orders enable row level security;\ncreate policy "all" on public.orders for all using (true);\n';
+  await has('database/policy-allows-anyone', { 'package.json': p, 'supabase/migrations/1.sql': open }, { 'package.json': p, 'supabase/migrations/1.sql': open, 'supabase/migrations/2.sql': 'drop policy if exists "all" on public.orders;\n' });
+});
+
+test('migrations: only what is about to run', async () => {
+  const one = { 'db/migrations/1.sql': 'create table a (id int);' };
+  await has('database/migration-loses-data', { ...one, 'db/migrations/2.sql': 'alter table a drop column b;' }, { ...one, 'db/migrations/2.sql': 'alter table a add column b int;' });
+});
+
+test('writes nobody checks, in pages as well as on the server', async () => {
+  const p = pkg({ vite: '7', '@supabase/supabase-js': '2.50.0' });
+  const r = await run({ 'package.json': p, 'src/pages/Shop.tsx': "const buy = async () => {\n  await supabase.from('orders').insert({ id });\n  const { error } = await supabase.from('profiles').update({ credits: 99 }).eq('id', id);\n};\n" });
+  assert.equal(byRule(r, 'production/write-error-ignored')[0].line, 2);
+  assert.equal(byRule(r, 'production/browser-sets-balance')[0].line, 3);
+});
+
 // ---------- the topics ----------
 test('there are 111 topics, numbered in order, and each can be answered', () => {
   assert.deepEqual(TOPICS.map((t) => t.n), Array.from({ length: 111 }, (_, i) => i + 1));
@@ -144,6 +194,19 @@ test('preflight production: text, JSON, Markdown and exit codes', () => {
   const out = join(dir, 'report.html');
   cli([dir, '--quiet', '--html', out, '--fort-knox', '--fail-on', 'none']);
   assert.ok(readFileSync(out, 'utf8').includes('Production topics'));
+  cleanup(dir);
+});
+
+test('answers can be saved from the command line, and the questions that matter come first', () => {
+  const dir = project({ 'package.json': pkg({ express: '5.1.0', pg: '8.0.0' }), 'server.js': "import express from 'express';\nimport pg from 'pg';\nconst app = express();\napp.post('/a', (q, r) => pool.query('select 1'));\n", '.preflightrc.json': '{ "failOn": "medium", "answers": { "110": "Sam" } }' });
+  const before = cli(['production', dir]).stdout;
+  assert.ok(before.indexOf('Backups') < before.indexOf('and later:'), 'backups come first');
+  assert.match(before, /and later:[^]*SLOs/);
+  assert.match(cli(['production', dir, '--all']).stdout, /How much may the site be down/);
+  assert.equal(cli(['production', dir, '--answer', '84=Nightly = yes', '--answer', '88="50 dollars"']).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(join(dir, '.preflightrc.json'), 'utf8')), { failOn: 'medium', answers: { 84: 'Nightly = yes', 88: '"50 dollars"', 110: 'Sam' } });
+  assert.match(cli(['production', dir]).stdout, /Answered by you[^]*Backups +Nightly = yes/);
+  for (const bad of ['Backups=yes', '112=x', '84=']) assert.equal(cli(['production', dir, '--answer', bad]).status, 2, bad);
   cleanup(dir);
 });
 

@@ -17,7 +17,7 @@ Recipes for every preflight rule family. Adapt names and imports to the project;
 11. Dependencies
 12. Docker, compose and CI
 13. Validation, login hardening, CSRF, reset links, uploads and logging
-14. Production readiness: balances, webhooks, timeouts, retries, locks, WebSockets, caches, shutdown, migrations, Terraform, Kubernetes
+14. Production readiness: balances, silent failures, webhooks, timeouts, retries, locks, WebSockets, caches, shutdown, migrations, Terraform, Kubernetes
 
 ---
 
@@ -522,6 +522,38 @@ if (count === 0) return Response.json({ error: 'Not enough credits' }, { status:
 
 Supabase: put the statement in a database function and call it with `rpc`. Django: `Wallet.objects.filter(pk=pk, balance__gte=n).update(balance=F('balance') - n)`. Add `CHECK (balance >= 0)` as a safety net.
 
+### Keep balances and plans out of the browser (`production/browser-sets-balance`)
+
+Move the change to the server (webhook, Edge Function, or a database function that checks the payment), then stop users from writing the columns:
+
+```sql
+revoke update on public.profiles from authenticated;
+grant update (full_name, avatar_url) on public.profiles to authenticated;  -- only what people may edit
+```
+
+`revoke update (credits)` alone does nothing while the whole table is granted. Test it: signed in as a normal user, `supabase.from('profiles').update({ credits: 999 })` must return an error.
+
+### Writes that fail in silence (`production/write-never-runs`, `production/write-error-ignored`)
+
+```ts
+const { error } = await supabase.from('orders').insert(order);
+if (error) throw error; // supabase-js returns errors, it never throws
+```
+
+A Prisma or Supabase call without `await` sends nothing at all. After adding it, check that the row really arrives: the code may have relied on it not running.
+
+### Express 4 and async routes (`production/async-route-crash`)
+
+`npm i express@5` passes a failed await to the error handler. To stay on 4: `import 'express-async-errors'` right after express. Test: make one route throw, and check that the next request to another route is still answered.
+
+### Migrations (`database/migration-*`)
+
+- **Required column**: `ADD COLUMN country text NOT NULL DEFAULT 'AE'`. A constant default does not rewrite the table (`gen_random_uuid()` does).
+- **Rename**: add the new column, write both, copy the old rows, read the new one, drop the old one in a later release.
+- **Foreign key or check on a live table**: `ADD CONSTRAINT ... NOT VALID`, and `VALIDATE CONSTRAINT` in the next migration.
+- **First line of any migration on a busy table**: `SET lock_timeout = '3s';`, so it gives up instead of making everyone wait.
+- Never edit a migration that has already run. Write a new one.
+
 ### Handle a webhook once (`production/webhook-replay`)
 
 ```ts
@@ -600,7 +632,7 @@ Replace `prisma db push` in build and start scripts with `prisma migrate deploy`
 
 ### Indexes (`database/foreign-key-no-index`)
 
-On a live table use `CREATE INDEX CONCURRENTLY`, outside a transaction, so writes are not blocked. In Prisma add `@@index([userId])`, run `migrate dev --create-only` and add `CONCURRENTLY` in the file.
+On a live table use `CREATE INDEX CONCURRENTLY`, outside a transaction, so writes are not blocked. In Prisma add `@@index([userId])`, run `migrate dev --create-only` and add `CONCURRENTLY` in the file. It has to be the only statement there: PostgreSQL refuses it next to others.
 
 ### Terraform (`infra/tf-*`)
 

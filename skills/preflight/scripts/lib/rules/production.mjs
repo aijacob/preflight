@@ -5,17 +5,22 @@ import { defineRules, finding, matches } from './registry.mjs';
 import { view } from '../context.mjs';
 import { DEPLOY_CHECKS, auditDeploy, hclBlocks } from '../audit/deploy.mjs';
 import { RUNTIME_CHECKS, auditRuntime } from '../audit/runtime.mjs';
+import { MIGRATION_CHECKS, auditMigrations, isMigration } from '../audit/migrations.mjs';
 
-const GUESS = new Set(['lost-update', 'writes-not-atomic', 'webhook-replay', 'memory-grows', 'websocket-no-auth', 'queue-failures-unseen', 'unbounded-query', 'query-in-loop', 'unbounded-fan-out', 'call-no-timeout', 'private-page-cached', 'k8s-runs-as-root', 'compose-database-no-volume', 'grpc-no-tls', 'proxy-trusted-blindly', 'payment-no-idempotency-key', 'jwt-algorithm-not-pinned']);
+const GUESS = new Set(['lost-update', 'writes-not-atomic', 'webhook-replay', 'memory-grows', 'websocket-no-auth', 'queue-failures-unseen', 'unbounded-query', 'query-in-loop', 'unbounded-fan-out', 'call-no-timeout', 'private-page-cached', 'k8s-runs-as-root', 'compose-database-no-volume', 'grpc-no-tls', 'proxy-trusted-blindly', 'payment-no-idempotency-key', 'jwt-algorithm-not-pinned', 'browser-sets-balance', 'write-error-ignored', 'message-from-anywhere', 'get-changes-data', 'cache-never-expires', 'error-swallowed', 'migration-breaks-running-app']);
 const define = (checks, category) => defineRules(Object.entries(checks).map(([name, c]) => ({ id: `${category}/${name}`, category, severity: c.severity, confidence: GUESS.has(name) ? 'medium' : 'high', title: c.title, why: c.why, fix: c.fix, cwe: c.cwe })));
 define(DEPLOY_CHECKS, 'infra');
 define(RUNTIME_CHECKS, 'production');
+define(MIGRATION_CHECKS, 'database');
 
 defineRules([
   { id: 'production/limiter-in-memory', category: 'production', severity: 'medium', confidence: 'medium', title: 'Rate limit counted in the memory of one server', why: 'This app runs on several short-lived instances. Each has its own counter that starts at zero, so the real limit is many times higher, or there is none.', fix: 'Count in a shared place: Upstash or Redis with `@upstash/ratelimit` or `rate-limit-redis`, a table in your database, or the rate limit of your host or CDN.', cwe: 'CWE-799' },
   { id: 'production/needs-a-running-server', category: 'production', severity: 'medium', confidence: 'medium', title: 'Needs a server that keeps running, but is hosted serverless', why: 'A serverless function is stopped after it answers. Timers, workers and WebSocket servers started inside it stop with it, so the job silently does not run.', fix: 'Use the scheduler of your host (Vercel Cron, Netlify Scheduled Functions, pg_cron), a queue service (Inngest, Trigger.dev, QStash), a realtime service, or host this part on a normal server.', cwe: null },
   { id: 'production/work-after-response', category: 'production', severity: 'low', confidence: 'medium', title: 'Work started but not awaited in a serverless route', why: 'The function may be frozen the moment it answers. The mail, log or update is then sent sometimes, which is harder to notice than never.', fix: 'Await it, or hand it over with `after()` (Next.js), `waitUntil()` (Vercel, Cloudflare) or a queue.', cwe: null },
   { id: 'production/many-database-clients', category: 'production', severity: 'low', confidence: 'medium', title: 'Database client created in several files', why: 'Each one opens its own pool of connections, so the database reaches its limit several times earlier.', fix: 'Create the client in one file and import it everywhere (in Next.js keep it on `globalThis` during development).', cwe: 'CWE-400' },
+  { id: 'production/files-on-local-disk', category: 'production', severity: 'medium', confidence: 'medium', title: 'Uploads saved on a disk that is wiped', why: 'Serverless functions and containers start with an empty disk after each deploy or restart, and a second copy of the app does not see the files at all. What people uploaded is gone.', fix: 'Send files to object storage (Supabase Storage, S3, R2, Vercel Blob), or mount a volume on that folder.', cwe: null },
+  { id: 'production/async-route-crash', category: 'production', severity: 'medium', confidence: 'medium', title: 'One failing request stops the whole server', why: 'Express 4 does not catch errors in async handlers. When the await fails, Node ends the process, and every visitor is cut off. Whoever finds an input that fails can keep the site down.', fix: 'Upgrade to Express 5, which passes such errors to the error handler, or import `express-async-errors`, or put a try and catch in every async handler.', cwe: 'CWE-248' },
+  { id: 'production/server-calls-itself', category: 'production', severity: 'low', confidence: 'medium', title: 'Server fetches its own API over the internet', why: 'Each page then needs two requests, two cold starts and two bills, sends no cookies along, and fails during the build when the site is not up yet.', fix: 'Move the code behind the route into a function and call that from both places.', cwe: null },
   { id: 'production/no-health-endpoint', category: 'production', severity: 'low', confidence: 'medium', title: 'No health check', why: 'The host cannot tell whether the app works, so it keeps sending visitors to a server that is up but broken, and a bad deploy replaces a good one.', fix: 'Add `GET /health` that answers 200 when the app can serve (and says nothing about versions or settings), and enter it at your host or as `HEALTHCHECK`.', cwe: null },
   { id: 'production/no-graceful-shutdown', category: 'production', severity: 'low', confidence: 'medium', title: 'Server stops in the middle of requests', why: 'On each deploy or scale-down the host sends SIGTERM. Nothing listens for it, so open requests, payments and jobs are cut off.', fix: 'On SIGTERM stop taking new requests, finish the open ones, close the database, then exit: `process.on(\'SIGTERM\', () => server.close(...))`.', cwe: null },
   { id: 'infra/dockerfile-npm-start', category: 'infra', severity: 'low', title: 'Container started through npm or a shell', why: 'npm and `sh` do not pass the stop signal on, so the app is killed hard after ten seconds on every deploy.', fix: 'Start the program itself in list form: `CMD ["node", "server.js"]`.', cwe: null },
@@ -63,6 +68,12 @@ export function checkProduction(ctx) {
     for (const r of auditRuntime(f.path, lang, v.raw, { client })) out.push(finding(`production/${r.check}`, { file: f, line: r.line, severity: r.severity, message: `${r.detail} ${RUNTIME_CHECKS[r.check].why}` }));
   }
   const all = [...ctx.fileMap.values()];
+  const migrations = all.filter((f) => isMigration(f.path) && !f.isTest);
+  const byPath = new Map(migrations.map((f) => [f.path, f]));
+  for (const r of auditMigrations(migrations.map((f) => ({ path: f.path, text: view(f)?.raw || '' })))) {
+    const f = byPath.get(r.path);
+    if (ctx.files.includes(f)) out.push(finding(`database/${r.check}`, { file: f, line: r.line, severity: r.severity, message: `${r.detail} ${MIGRATION_CHECKS[r.check].why}`, matchKey: r.detail }));
+  }
   const inScope = new Set(ctx.files);
   const push = (id, opts) => { if (!opts.file || inScope.has(opts.file)) out.push(finding(id, opts)); };
   const server = all.filter((f) => place(f) && !f.isClient && ['js', 'py'].includes(f.lang));
@@ -110,10 +121,50 @@ function checkHosting(ctx, server, host, all, push) {
       }
     }
   }
+  checkServerCode(ctx, server, host, all, push);
   if (clients.length > 1) push('production/many-database-clients', { file: clients[1].file, index: clients[1].index, message: `\`new PrismaClient()\` in ${clients.length} files: ${clients.slice(0, 4).map((c) => `\`${c.file.path}\``).join(', ')}.`, matchKey: 'many-clients' });
   const py = ctx.python.has('fastapi') || ctx.python.has('flask') || ctx.python.has('django');
   if (host.box && host.container.length && !health && (listens || py)) push('production/no-health-endpoint', { file: listens ? listens.file : host.container[0], line: listens ? undefined : 1, index: listens?.index, matchKey: 'no-health', message: 'The app runs in a container, and there is no route such as `/health` and no `HEALTHCHECK`.' });
   if (host.container.length && listens && !stops) push('production/no-graceful-shutdown', { ...listens, matchKey: 'no-shutdown', message: '`listen()` without anything that handles `SIGTERM`.' });
+}
+
+const block = (code, from) => {
+  const open = code.indexOf('{', from);
+  let depth = 0;
+  for (let i = open; i >= 0 && i < code.length && i - open < 20_000; i++) {
+    if (code[i] === '{') depth++;
+    else if (code[i] === '}' && --depth === 0) return code.slice(open, i);
+  }
+  return '';
+};
+
+function checkServerCode(ctx, server, host, all, push) {
+  const express = ctx.deps.get('express');
+  const old = express && /^[\^~>=v\s]*[1-4](?:\.|$)/.test(express.range) && !ctx.deps.has('express-async-errors') && !ctx.deps.has('express-async-handler') && !ctx.deps.has('express-promise-router');
+  const guarded = old && server.some((f) => /['"]unhandledRejection['"]|asyncHandler|catchAsync|wrapAsync|asyncWrap/.test(view(f)?.code || ''));
+  const kept = all.some((f) => (/(?:^|\/)(?:docker-)?compose[\w.-]*\.ya?ml$/i.test(f.path) && /upload|storage|media|public|data/i.test((view(f)?.code || '').match(/volumes:[\s\S]*/)?.[0] || '')) || (f.base === 'fly.toml' && /\[\[?mounts/.test(view(f)?.raw || '')) || (f.base === 'render.yaml' && /\bdisk:/.test(view(f)?.raw || '')) || (f.lang === 'docker' && /^[ \t]*VOLUME\b/im.test(view(f)?.code || '')));
+  let crashed = false;
+  for (const f of server) {
+    const code = view(f)?.structural || view(f)?.code;
+    if (!code) continue;
+    if (old && !guarded && !crashed && f.lang === 'js') {
+      for (const m of matches(code, /\b(?:app|router|\w+Router)\.(?:get|post|put|patch|delete)\s*\(\s*['"`][^'"`\n]{0,200}['"`]\s*,(?:\s*[\w.]+(?:\([^()\n]{0,200}\))?\s*,){0,5}\s*async\b/g)) {
+        const body = block(code, m.index + m[0].length);
+        if (!/\bawait\b/.test(body) || /\btry\s*\{|\.catch\s*\(/.test(body)) continue;
+        push('production/async-route-crash', { file: f, index: m.index, matchKey: 'async-crash', message: `This handler awaits without a try, and the project uses Express ${express.range}.` });
+        crashed = true;
+        break;
+      }
+    }
+    if ((host.box || host.cloud || host.next) && !kept) {
+      const w = code.match(/\bmulter\s*\(\s*\{\s*dest\s*:\s*['"`](?!\/tmp|os\.)[^'"`]*|\bmulter\.diskStorage\s*\(|\b(?:writeFile(?:Sync)?|createWriteStream)\s*\([^;\n]{0,120}?\b(?:uploads?|avatars?|public|media)\b|\.save\s*\(\s*os\.path\.join\s*\([^)\n]{0,80}upload/i);
+      if (w && !/tmpdir|\/tmp\b/.test(code.slice(w.index, w.index + 400))) push('production/files-on-local-disk', { file: f, index: w.index, message: `\`${w[0].replace(/\s+/g, ' ').slice(0, 70)}\` writes to the disk of ${host.box ? 'a container or server' : 'a serverless function'}, and no volume was found.` });
+    }
+    if (ctx.has.next && f.lang === 'js' && (f.isServerComponent || f.isRoute || f.isAction)) {
+      const m = code.match(/\bfetch\s*\(\s*(?:`\$\{\s*(?:process\.env\.(?:NEXT_PUBLIC_)?(?:APP|BASE|SITE|HOST|VERCEL|NEXTAUTH|WEB)\w*URL|baseUrl|BASE_URL|siteUrl)\s*\}\/api\/|['"`]https?:\/\/localhost:\d+\/api\/)[^'"`\n]{0,80}/);
+      if (m) push('production/server-calls-itself', { file: f, index: m.index, message: `\`${m[0].slice(0, 90)}\`` });
+    }
+  }
 }
 
 function checkContainers(host, push) {

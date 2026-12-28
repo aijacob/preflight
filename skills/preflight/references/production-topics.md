@@ -21,14 +21,14 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 |---|---|---|---|---|---|
 | 6 | CI/CD | 26: `ci/*` | Yes | Does something run your tests before new code goes online? |  |
 | 7 | Docker | 10: `infra/docker*`, `infra/compose-*` | Yes |  | No containers in this project. |
-| 8 | Kubernetes | 11: `infra/k8s-*` | Yes |  | Not used, and rarely worth it before you have a team to run it. |
+| 8 | Kubernetes | 15: `infra/k8s-*` | Yes |  | Not used, and rarely worth it before you have a team to run it. |
 | 51 | Feature flags | 1: `production/auth-bypass-switch` | Yes | Can you switch a new feature off without a new deploy? Every flag must also be checked on the server. |  |
-| 52 | Blue-green deployment |  | Yes | Is the new version running and healthy before the old one is stopped? | Your host starts the new version first and then switches. |
+| 52 | Blue-green deployment | 1: `database/migration-breaks-running-app` | Yes | Is the new version running and healthy before the old one is stopped? | Your host starts the new version first and then switches. |
 | 53 | Canary releases |  | Yes |  | Worth it once a bad release costs real money. Preview deployments do most of it before. |
-| 54 | Rolling deployments | 3: `infra/k8s-no-readiness-probe`, `production/no-graceful-shutdown`, `infra/dockerfile-npm-start` | Yes |  | Your host does it. |
-| 55 | Rollbacks | 3: `infra/k8s-floating-image`, `infra/dockerfile-floating-base`, `production/schema-push-on-deploy` | Yes | Have you gone back to the previous version once, on purpose? And does the previous version still work with the new database schema? |  |
-| 56 | Health checks | 1: `production/no-health-endpoint` | Yes | Does something outside your host open the site every minute and tell you when it fails? | No server code here. |
-| 57 | Liveness & readiness probes | 1: `infra/k8s-no-readiness-probe` | Yes | Does each service have a `healthcheck`, so the others wait until it is ready? | For Kubernetes and Compose. A health check is the same idea. |
+| 54 | Rolling deployments | 5: `infra/k8s-no-readiness-probe`, `infra/k8s-blocks-maintenance`, `production/no-graceful-shutdown`, `infra/dockerfile-npm-start`, `database/migration-breaks-running-app` | Yes |  | Your host does it. |
+| 55 | Rollbacks | 5: `infra/k8s-floating-image`, `infra/dockerfile-floating-base`, `production/schema-push-on-deploy`, `database/migration-loses-data`, `database/migration-breaks-running-app` | Yes | Have you gone back to the previous version once, on purpose? And does the previous version still work with the new database schema? |  |
+| 56 | Health checks | 3: `production/no-health-endpoint`, `production/async-route-crash`, `production/crash-ignored` | Yes | Does something outside your host open the site every minute and tell you when it fails? | No server code here. |
+| 57 | Liveness & readiness probes | 2: `infra/k8s-no-readiness-probe`, `infra/k8s-same-probes` | Yes | Does each service have a `healthcheck`, so the others wait until it is ready? | For Kubernetes and Compose. A health check is the same idea. |
 
 ## Failure
 
@@ -38,16 +38,16 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | 11 | Timeouts | 2: `production/call-no-timeout`, `production/server-no-timeout` | Yes |  | No calls to other services found. |
 | 12 | Retries | 4: `production/retry-*`, `production/queue-poison-loop` | Yes | No retries were found. When a call to another service fails once, does the visitor get an error? | No calls to other services found. |
 | 13 | Exponential backoff | 2: `production/retry-no-backoff`, `production/retry-forever` | Yes | Do your retries wait longer after each try, with a maximum? | Goes with retries, and there are none here. |
-| 14 | Idempotency | 4: `production/webhook-replay`, `production/payment-no-idempotency-key`, `production/retry-charges-twice`, `auth/token-redeemed-two-steps` | Yes | When someone taps Pay or Submit twice, do you get one order or two? | Nothing here writes data. |
+| 14 | Idempotency | 5: `production/webhook-replay`, `production/get-changes-data`, `production/payment-no-idempotency-key`, `production/retry-charges-twice`, `auth/token-redeemed-two-steps` | Yes | When someone taps Pay or Submit twice, do you get one order or two? | Nothing here writes data. |
 
 ## Background work
 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
-| 15 | Message queues | 5: `production/queue-*`, `production/needs-a-running-server`, `production/work-after-response`, `infra/tf-queue-no-dead-letter` | Yes | Which slow work (mails, reports, AI calls) runs while a visitor waits? That is what a queue is for. | No server code here. |
+| 15 | Message queues | 6: `production/queue-*`, `production/task-may-vanish`, `production/needs-a-running-server`, `production/work-after-response`, `infra/tf-queue-no-dead-letter` | Yes | Which slow work (mails, reports, AI calls) runs while a visitor waits? That is what a queue is for. | No server code here. |
 | 16 | Pub/Sub |  | Yes | If you use Redis pub/sub: is it fine that messages are lost while nobody listens? | Only when several parts must hear the same event. |
 | 17 | Event-driven architecture |  | Yes | Is an event saved in the same transaction as the change it reports, so neither gets lost? | A bigger design. One app with one database does not need it. |
-| 18 | Distributed transactions | 2: `production/call-in-transaction`, `production/writes-not-atomic` | Yes |  | Nothing here writes to a database. |
+| 18 | Distributed transactions | 4: `production/call-in-transaction`, `production/writes-not-atomic`, `production/write-error-ignored`, `production/write-never-runs` | Yes |  | Nothing here writes to a database. |
 | 19 | Saga pattern |  | Yes | When step 3 of an order fails, what undoes steps 1 and 2 (refund, stock back)? | Only for orders that span several services. |
 | 20 | Dead letter queues | 3: `production/queue-poison-loop`, `production/queue-failures-unseen`, `infra/tf-queue-no-dead-letter` | Yes |  | No queue in this project. |
 | 21 | Cron jobs | 3: `production/cron-endpoint-open`, `production/needs-a-running-server`, `infra/k8s-cronjob-overlap` | Yes | Would you notice if a scheduled job stopped running? A check-in service such as Healthchecks.io tells you. | No scheduled jobs found. |
@@ -65,7 +65,7 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
 | 25 | Database indexing | 1: `database/foreign-key-no-index` | Yes | Have you looked at the slowest queries in your database dashboard? | No database here. |
-| 26 | Query optimization | 2: `production/unbounded-query`, `web/unbounded-page-size` | Yes |  | No database here. |
+| 26 | Query optimization | 3: `database/policy-slow-per-row`, `production/unbounded-query`, `web/unbounded-page-size` | Yes |  | No database here. |
 | 27 | N+1 queries | 1: `production/query-in-loop` | Yes |  | No database here. |
 | 28 | Connection pooling | 2: `production/client-per-request`, `production/many-database-clients` | Yes | On serverless: does DATABASE_URL point to the pooler of your database? | No database here. |
 | 29 | Read replicas |  | Yes |  | Not needed until one server or one database is no longer enough. |
@@ -83,8 +83,8 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | 36 | Optimistic locking | 1: `production/lost-update` | Yes | When two people edit the same record, does the second save silently erase the first? | Nothing here writes to a database. |
 | 37 | Pessimistic locking | 1: `production/lost-update` | Yes |  | Nothing here writes to a database. |
 | 38 | Distributed locks | 2: `production/lock-*` | Yes |  | One copy of the app does not need them. |
-| 39 | Race conditions | 4: `production/lost-update`, `production/shared-request-state`, `auth/token-redeemed-two-steps`, `ready/max-plus-one-number` |  |  | No server code here. |
-| 40 | Deadlocks | 2: `production/call-in-transaction`, `production/lock-no-expiry` | Yes |  | No database here. |
+| 39 | Race conditions | 5: `production/lost-update`, `production/browser-sets-balance`, `production/shared-request-state`, `auth/token-redeemed-two-steps`, `ready/max-plus-one-number` |  |  | No server code here. |
+| 40 | Deadlocks | 3: `production/call-in-transaction`, `production/lock-no-expiry`, `database/migration-locks-table` | Yes |  | No database here. |
 | 41 | Memory leaks | 4: `production/memory-grows`, `production/stream-no-cleanup`, `production/effect-no-cleanup`, `production/session-in-memory` |  |  |  |
 | 42 | Garbage collection | 2: `production/memory-grows`, `production/body-no-limit` | Yes |  | Your host handles it. |
 | 43 | Thread safety | 1: `production/shared-request-state` | Yes |  | No server code here. |
@@ -95,20 +95,20 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
 | 45 | Autoscaling | 1: `infra/k8s-no-memory-limit` | Yes | Is there a maximum number of instances, so an attack does not become a bill? | Your host does it. |
-| 46 | Horizontal scaling | 2: `production/session-in-memory`, `production/limiter-in-memory` | Yes | Would a second copy of the app work today? Uploads on the local disk and sessions in memory would break. | Your host starts more copies by itself. |
+| 46 | Horizontal scaling | 3: `production/session-in-memory`, `production/limiter-in-memory`, `production/files-on-local-disk` | Yes | Would a second copy of the app work today? Uploads on the local disk and sessions in memory would break. | Your host starts more copies by itself. |
 | 47 | Vertical scaling |  |  | Do you know how to give the server or database more memory, and how long it is down for that? It is the first thing to do when it gets slow. | Your host does it. |
 | 48 | CDN |  | Yes | Are images, scripts and styles served by a CDN? (`crowsnest scan` shows whether one answers for your domain.) | No pages here. |
 | 49 | Edge caching | 1: `production/private-page-cached` | Yes |  | No pages here. |
-| 50 | Cache invalidation |  | Yes | After you change a price or delete a post, how long can visitors still see the old one? | Nothing is cached. |
+| 50 | Cache invalidation | 1: `production/cache-never-expires` | Yes | After you change a price or delete a post, how long can visitors still see the old one? | Nothing is cached. |
 
 ## Watching
 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
-| 58 | Monitoring | 1: `ready/no-security-logging` | Yes | Who gets a message, and how, when the site goes down at night? |  |
+| 58 | Monitoring | 2: `ready/no-security-logging`, `production/error-swallowed` | Yes | Who gets a message, and how, when the site goes down at night? |  |
 | 59 | Logging | 4: `ready/no-security-logging`, `ready/auth-failures-not-logged`, `ready/admin-actions-not-logged`, `ready/secrets-in-logs` | Yes |  | No server code here. |
 | 60 | Distributed tracing |  | Yes | When one page is slow, can you see which call made it slow? Sentry tracing or OpenTelemetry shows it. | No server code here. |
-| 61 | Metrics | 1: `production/internals-exposed` | Yes | Can you say right now how many requests failed in the last hour? | No server code here. |
+| 61 | Metrics | 2: `production/internals-exposed`, `infra/nginx-status-public` | Yes | Can you say right now how many requests failed in the last hour? | No server code here. |
 | 62 | Alerts |  | Yes | Which three things wake you up? Suggested: site down, payments failing, error rate above 2 percent. |  |
 | 63 | SLOs |  | Yes | How much may the site be down or slow in a month? 99.9 percent is 43 minutes. Write one number down. |  |
 | 64 | SLIs |  |  | What do you measure to know that number? Usually: the share of requests answered without an error in under one second. |  |
@@ -120,7 +120,7 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
 | 67 | Secrets management | 97: `secrets/*`, `exposure/*`, `git/*`, `infra/k8s-plain-secret`, `infra/tf-secret-in-code`, `infra/helm-default-password`, `infra/dockerfile-secret`, `auth/weak-secret-env`, `auth/hardcoded-signing-secret` |  | Can you replace every key within an hour if one leaks? |  |
-| 68 | IAM | 20: `infra/tf-iam-wildcard`, `infra/tf-assume-role-anyone`, `infra/k8s-cluster-admin`, `infra/k8s-anonymous-access`, `auth/admin-*`, `auth/route-role-outlier`, `database/*` |  |  | No server or cloud files here. |
+| 68 | IAM | 24: `infra/tf-iam-wildcard`, `infra/tf-assume-role-anyone`, `infra/k8s-cluster-admin`, `infra/k8s-anonymous-access`, `infra/k8s-risky-rights`, `auth/admin-*`, `auth/route-role-outlier`, `production/browser-sets-balance`, `database/rls-*`, `database/policy-*`, `database/security-*`, `database/definer-*`, `database/firebase-*`, `database/public-bucket`, `database/auth-users-exposed`, `database/function-runs-any-sql` |  |  | No server or cloud files here. |
 | 69 | OAuth | 3: `production/oauth-*`, `auth/dangerous-account-linking` | Yes |  | No sign-in here. |
 | 70 | JWT rotation | 6: `auth/jwt-*`, `auth/hardcoded-signing-secret`, `production/jwt-algorithm-not-pinned`, `production/clock-tolerance-wide` | Yes | Can you change the signing key without logging everyone out? Accept the old key for a while, and pick by `kid`. | No tokens signed here. Your auth provider rotates its keys. |
 | 71 | TLS | 8: `web/https-not-enforced`, `web/insecure-http`, `web/tls-verification-disabled`, `infra/tf-weak-tls`, `infra/nginx-old-tls`, `infra/k8s-ingress-no-tls`, `live/no-https-redirect`, `live/missing-hsts` | Yes |  |  |
@@ -128,20 +128,20 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | 73 | Encryption in transit | 5: `web/insecure-http`, `web/tls-verification-disabled`, `web/https-not-enforced`, `production/grpc-no-tls`, `infra/tf-weak-tls` |  |  |  |
 | 74 | WAF |  | Yes | Is a firewall for websites switched on at your host or CDN? On Cloudflare and Vercel it is one setting. | Nothing here is reachable from the internet. |
 | 75 | DDoS protection | 3: `production/server-no-timeout`, `production/body-no-limit`, `injection/regex-dos` | Yes | Is the real address of your server hidden behind the CDN, and is there a spending limit? | Nothing here is reachable from the internet. |
-| 76 | CORS | 4: `web/cors-*`, `live/cors-reflects-origin`, `web/server-actions-any-origin` |  |  | No server code here. |
-| 77 | CSRF | 4: `auth/csrf-*`, `web/server-actions-any-origin`, `production/websocket-no-origin-check` |  |  | No cookie sign-in here. |
-| 78 | SQL injection | 3: `injection/sql`, `injection/nosql`, `injection/like-wildcards` |  |  | No database here. |
-| 79 | XSS | 7: `injection/xss`, `injection/regex-html-sanitizer`, `web/svg-*`, `live/missing-csp`, `live/weak-csp`, `ai/llm-output-to-sink` |  |  | No pages here. |
-| 80 | SSRF | 3: `injection/ssrf`, `infra/tf-metadata-v1`, `web/image-proxy-wildcard` |  |  | No server code here. |
+| 76 | CORS | 5: `web/cors-*`, `infra/nginx-cors-any`, `live/cors-reflects-origin`, `web/server-actions-any-origin` |  |  | No server code here. |
+| 77 | CSRF | 5: `auth/csrf-*`, `production/get-changes-data`, `web/server-actions-any-origin`, `production/websocket-no-origin-check` |  |  | No cookie sign-in here. |
+| 78 | SQL injection | 4: `injection/sql`, `injection/nosql`, `injection/like-wildcards`, `database/function-runs-any-sql` |  |  | No database here. |
+| 79 | XSS | 9: `injection/xss`, `injection/regex-html-sanitizer`, `web/svg-*`, `live/missing-csp`, `live/weak-csp`, `ai/llm-output-to-sink`, `production/message-from-anywhere`, `infra/nginx-headers-lost` |  |  | No pages here. |
+| 80 | SSRF | 4: `injection/ssrf`, `infra/nginx-open-proxy`, `infra/tf-metadata-v1`, `web/image-proxy-wildcard` |  |  | No server code here. |
 
 ## Recovery
 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
-| 81 | Database migrations | 2: `production/schema-push-on-deploy`, `production/schema-auto-sync` | Yes | Are schema changes saved as files, or typed into a dashboard? | No database here. |
+| 81 | Database migrations | 7: `database/migration-*`, `production/schema-push-on-deploy`, `production/schema-auto-sync` | Yes | Are schema changes saved as files, or typed into a dashboard? | No database here. |
 | 82 | Schema versioning | 2: `production/schema-auto-sync`, `production/schema-push-on-deploy` | Yes | Can you rebuild the same empty database from the files in this project? | No database here. |
 | 83 | Disaster recovery | 2: `infra/tf-local-state`, `infra/tf-easy-to-delete` |  | If your hosting account were gone tomorrow, how long until you are back, and how much data is lost? | Nothing is stored here. The code in git is enough. |
-| 84 | Backups | 2: `infra/tf-no-backups`, `infra/compose-database-no-volume` | Yes | When did you last restore a backup and look whether the data was there? Is one copy outside your hosting account? | Nothing is stored here. |
+| 84 | Backups | 4: `infra/tf-no-backups`, `infra/compose-database-no-volume`, `database/migration-loses-data`, `production/files-on-local-disk` | Yes | When did you last restore a backup and look whether the data was there? Is one copy outside your hosting account? | Nothing is stored here. |
 | 85 | Failover |  | Yes | When the database machine dies, does another take over by itself, or do you? | Your host replaces a broken machine. |
 | 86 | Multi-region deployment |  | Yes |  | Not needed for most apps. It doubles the cost and brings the hard data problems with it. Put the app in the region where your users and your database are. |
 | 87 | Chaos engineering |  | Yes |  | For big teams. The small version: switch your payment or AI service off on a test copy and look what the visitor sees. |
@@ -151,10 +151,10 @@ Rules look for a problem. "Looks for it" means preflight also searches the code 
 | # | Topic | Rules | Looks for it | Question for you | When it can wait |
 |---|---|---|---|---|---|
 | 88 | Cost optimization | 5: `ai/no-output-cap`, `ai/model-from-client`, `ai/no-rate-limit`, `production/fast-polling`, `production/sms-no-rate-limit` | Yes | Is a monthly spending limit set at your host, your database and your AI provider? |  |
-| 89 | Cold starts |  | Yes | How long does the first request take after an hour of silence? | A server that always runs has none. |
-| 90 | Serverless limits | 3: `production/needs-a-running-server`, `production/work-after-response`, `production/limiter-in-memory` | Yes | What is your longest job, and what is the time limit of your plan? | Not serverless. |
-| 91 | Latency | 2: `production/query-in-loop`, `production/event-loop-blocked` |  | Are the app and the database in the same region? Every query pays that distance. | No server code here. |
-| 92 | Throughput | 3: `production/event-loop-blocked`, `production/client-per-request`, `production/unbounded-query` | Yes | How many visitors at once can it take? Try with k6 on a test copy before a launch does it for you. | No server code here. |
+| 89 | Cold starts | 1: `production/server-calls-itself` | Yes | How long does the first request take after an hour of silence? | A server that always runs has none. |
+| 90 | Serverless limits | 4: `production/needs-a-running-server`, `production/work-after-response`, `production/limiter-in-memory`, `production/files-on-local-disk` | Yes | What is your longest job, and what is the time limit of your plan? | Not serverless. |
+| 91 | Latency | 4: `production/query-in-loop`, `production/event-loop-blocked`, `database/policy-slow-per-row`, `production/server-calls-itself` |  | Are the app and the database in the same region? Every query pays that distance. | No server code here. |
+| 92 | Throughput | 4: `production/dev-server-in-production`, `production/event-loop-blocked`, `production/client-per-request`, `production/unbounded-query` | Yes | How many visitors at once can it take? Try with k6 on a test copy before a launch does it for you. | No server code here. |
 | 93 | P99 latency | 1: `production/call-no-timeout` | Yes | How long do the slowest 1 in 100 requests take? The average hides them. | No server code here. |
 | 94 | Tail latency | 3: `production/call-no-timeout`, `production/event-loop-blocked`, `production/unbounded-query` |  |  | No server code here. |
 

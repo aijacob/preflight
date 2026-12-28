@@ -54,6 +54,10 @@ SCAN OPTIONS
   --all                     Show every location (default: 5 per rule)
   --no-color, --quiet, --version, --help
 
+PRODUCTION OPTIONS
+  --answer <n>="..."        Save what only you know about a topic in the config file (repeatable)
+  --all                     Every question, and the reason behind each answer
+
 REVIEW OPTIONS
   --unit-size <n>           Files per review unit (default 12)
   --max-units <n>           Plan at most n units, riskiest first (default 40, 0 = all)
@@ -131,6 +135,7 @@ function parseArgs(argv) {
       case '--review-dir': opts.reviewDir = val(); break;
       case '--check-from': opts.checkFrom = val(); break;
       case '--force': opts.force = true; break;
+      case '--answer': (opts.answers ||= []).push(val()); break;
       case '--review': opts.reviewCi = true; break;
       default:
         if (a.startsWith('-')) throw usage(`Unknown option ${a}`);
@@ -455,9 +460,26 @@ async function cmdThreatModel(opts) {
   return 0;
 }
 
+/** `--answer 84="Nightly, last restored on 2 December"` goes into the config file, next to what is already there. */
+function saveAnswers(path, opts) {
+  const file = opts.config ? resolve(opts.config) : ['.preflightrc.json', '.preflightrc', 'preflight.config.json'].map((n) => join(resolve(path), n)).find(existsSync) || join(resolve(path), '.preflightrc.json');
+  let cfg = {};
+  if (existsSync(file)) {
+    try { cfg = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw usage(`Could not read ${file}: ${e.message}`); }
+  }
+  for (const a of opts.answers) {
+    const m = a.match(/^\s*(\d{1,3})\s*=\s*([\s\S]*\S)\s*$/);
+    if (!m || Number(m[1]) < 1 || Number(m[1]) > 111) throw usage(`--answer needs a topic number and your answer, such as --answer 84="Restored on 2 December"`);
+    cfg.answers = { ...cfg.answers, [Number(m[1])]: m[2] };
+  }
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  if (!opts.quiet) process.stderr.write(`preflight: saved ${opts.answers.length} answer${opts.answers.length > 1 ? 's' : ''} in ${file}\n`);
+}
+
 async function cmdProduction(opts) {
   const path = projectPath(opts, 1);
   if (opts.format && !['pretty', 'json', 'md', 'markdown'].includes(opts.format)) throw usage('preflight production prints pretty, json or md');
+  if (opts.answers) saveAnswers(path, opts);
   const { prettyTopics, markdownTopics } = await import('./lib/report/topics.mjs');
   const result = await runScan(path, { ...opts, topics: true, staged: false, diff: undefined, deps: false, history: false, verifyDeps: false, fortKnox: false });
   const color = !!process.stdout.isTTY && !opts.noColor && !process.env.NO_COLOR && !opts.output;

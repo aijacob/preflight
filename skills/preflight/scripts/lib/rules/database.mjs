@@ -105,6 +105,33 @@ defineRules([
     cwe: 'CWE-284',
   },
   {
+    id: 'database/function-runs-any-sql',
+    category: 'database',
+    severity: 'critical',
+    title: 'Database function that runs whatever SQL it is given',
+    why: 'Functions in the public schema can be called from the browser with your public key. This one executes the text it receives, so anyone can read, change and delete everything, past every policy.',
+    fix: 'Delete the function. AI tools add one (often called `exec_sql`) to run migrations: use `supabase db push` for that. If you need it, move it to a private schema and `REVOKE EXECUTE ... FROM public, anon, authenticated`.',
+    cwe: 'CWE-89',
+  },
+  {
+    id: 'database/auth-users-exposed',
+    category: 'database',
+    severity: 'high',
+    title: 'View shows the login table to the public',
+    why: 'A view in the public schema that reads `auth.users` is served by the API with the rights of its owner: names, email addresses and phone numbers of all your users.',
+    fix: 'Keep what the app may show in a `profiles` table with its own policies, and drop the view or give it `security_invoker = on`.',
+    cwe: 'CWE-200',
+  },
+  {
+    id: 'database/policy-slow-per-row',
+    category: 'database',
+    severity: 'low',
+    title: 'Policy asks who the user is for every row',
+    why: 'Written as `auth.uid()`, the function runs once per row. Counting 200,000 rows took 177 ms that way and 11 ms with the fix, on the same PostgreSQL 16.',
+    fix: 'Wrap it: `(select auth.uid()) = user_id`. PostgreSQL then asks once per query. The meaning stays the same.',
+    cwe: 'CWE-1067',
+  },
+  {
     id: 'database/firebase-any-authenticated',
     category: 'database',
     severity: 'high',
@@ -256,6 +283,13 @@ function checkSupabaseSql(ctx, sqlFiles, out) {
         for (const name of m[1].split(',')) tables.delete(key(normName(name.trim())));
         continue;
       }
+      // A policy that a later migration dropped (often to replace it) is gone.
+      if ((m = s.match(/^drop\s+policy\s+(?:if\s+exists\s+)?("[^"]+"|[\w-]+)\s+on\s+([\w."]+)/i))) {
+        const entry = tables.get(key(normName(m[2])));
+        const name = m[1].replace(/"/g, '');
+        if (entry) entry.policies = entry.policies.filter((p) => p.name !== name);
+        continue;
+      }
       if ((m = s.match(/^create\s+policy\s+("[^"]+"|[\w-]+)\s+on\s+([\w."]+)([\s\S]*)$/i))) {
         const t = normName(m[2]);
         const rest = m[3];
@@ -271,11 +305,15 @@ function checkSupabaseSql(ctx, sqlFiles, out) {
         tables.set(key(t), entry);
         continue;
       }
+      if ((m = low.match(/^drop\s+(?:materialized\s+)?view\s+(?:if\s+exists\s+)?([\w."]+)/))) {
+        views.delete(key(normName(m[1])));
+        continue;
+      }
       if ((m = low.match(/^create\s+(?:or\s+replace\s+)?(materialized\s+)?view\s+(?:if\s+not\s+exists\s+)?([\w."]+)/))) {
         const t = normName(m[2]);
         const header = low.split(/\bas\b/)[0];
         const invoker = /security_invoker\s*=\s*(true|on|1|'true'|'on')/.test(header);
-        views.set(key(t), { ...t, invoker, materialized: !!m[1], file: f, index: st.index });
+        views.set(key(t), { ...t, invoker, materialized: !!m[1], body: low, file: f, index: st.index });
         continue;
       }
       if ((m = low.match(/^alter\s+view\s+(?:if\s+exists\s+)?([\w."]+)\s+set\s*\(\s*security_invoker\s*=\s*(true|on|1)/))) {
@@ -287,6 +325,18 @@ function checkSupabaseSql(ctx, sqlFiles, out) {
         const t = normName(m[1]);
         if (t.schema !== 'public') continue;
         const outer = stripDollarBodies(low);
+        // `create function exec_sql(query text) ... execute query;`
+        const open = low.indexOf('(');
+        const given = balanced(low, open).split(',').map((p) => p.trim().match(/^(?:in\s+|inout\s+)?"?(\w+)"?\s+(?:text|varchar|character\s+varying)\b/)?.[1]).filter(Boolean);
+        const runs = given.find((p) => new RegExp(`\\bexecute\\s+(?:format\\s*\\(\\s*)?\\(?\\s*"?${p}"?\\s*(?:;|\\)|\\|\\||into\\b|using\\b)`).test(low) || new RegExp(`\\bexecute\\s+'[^']*'\\s*\\|\\|\\s*"?${p}"?\\s*\\|\\|\\s*'\\s*\\)`).test(low));
+        if (runs) {
+          const closed = sqlFiles.some((g) => new RegExp(`revoke\\s+(?:all|execute)[^;]{0,200}?function\\s+(?:"?public"?\\.)?"?${t.name}"?\\b[^;]{0,200}?from\\s+[^;]{0,80}\\b(?:anon|public)\\b`, 'i').test(view(g)?.code || ''));
+          const definer = /\bsecurity\s+definer\b/.test(outer);
+          if (!closed) {
+            out.push(finding('database/function-runs-any-sql', { file: f, index: st.index, severity: definer ? 'critical' : 'medium', matchKey: `sql:${t.name}`, message: `\`public.${t.name}()\` executes its argument \`${runs}\`${definer ? ' with the rights of its owner. Anyone with your public key can call it' : '. It runs with the rights of the caller, so policies still apply'}.` }));
+            continue;
+          }
+        }
         if (!/\bsecurity\s+definer\b/.test(outer)) continue;
         const body = low;
         const writes = /\b(insert\s+into|update\s+[\w."]+\s+set|delete\s+from)\b/.test(body);
@@ -406,8 +456,16 @@ function checkSupabaseSql(ctx, sqlFiles, out) {
     }
   }
 
+  // One finding for the project: the fix is the same line everywhere.
+  const slow = [...tables.values()].flatMap((t) => t.policies.map((p) => ({ t, p }))).filter(({ p }) => /\bauth\.(?:uid|jwt|role|email)\s*\(/i.test([p.using, p.check].filter(Boolean).join(' ').replace(/\(\s*select\s+auth\.\w+\s*\(\s*\)/gi, '')));
+  if (slow.length) out.push(finding('database/policy-slow-per-row', { file: slow[0].p.file, index: slow[0].p.index, matchKey: 'slow-policies', message: `${slow.length} polic${slow.length === 1 ? 'y calls' : 'ies call'} \`auth.uid()\` without a \`select\` around it, on ${[...new Set(slow.map(({ t }) => `\`${t.name}\``))].slice(0, 5).join(', ')}.` }));
+
   for (const vw of views.values()) {
     if (vw.schema !== 'public' || vw.invoker) continue;
+    if (/\b(?:from|join)\s+"?auth"?\."?users"?\b/.test(vw.body)) {
+      out.push(finding('database/auth-users-exposed', { file: vw.file, index: vw.index, matchKey: `users:${vw.name}`, message: `\`public.${vw.name}\` reads \`auth.users\`.` }));
+      continue;
+    }
     out.push(finding('database/security-definer-view', {
       file: vw.file,
       index: vw.index,

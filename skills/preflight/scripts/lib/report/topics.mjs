@@ -1,6 +1,6 @@
 // The production topics as text, Markdown and HTML. What needs doing comes first, then the questions only the owner
 // can answer. What is fine or not needed is one line each, so nobody reads 111 rows to find three problems.
-import { topicSummary, TOPIC_STATUS } from '../topics.mjs';
+import { topicSummary, TOPIC_STATUS, FIRST } from '../topics.mjs';
 
 const count = (rows, s) => rows.filter((r) => r.status === s).length;
 export const topicLine = (rows) => `${count(rows, 'problem')} to fix · ${count(rows, 'ask')} only you know · ${count(rows, 'in-place') + count(rows, 'answered')} in place · ${count(rows, 'clear')} checked, no problem · ${count(rows, 'later')} not needed now`;
@@ -23,13 +23,24 @@ export function prettyTopics(rows, name, { color = true, all = false } = {}) {
   const order = { critical: 0, high: 1, medium: 2, low: 3 };
   if (problems.length) {
     out.push(` ${c('1', 'To fix')}`);
-    for (const r of [...problems].sort((a, b) => order[a.severity] - order[b.severity] || a.n - b.n)) row(r, c(order[r.severity] < 2 ? '1;31' : '33', order[r.severity] < 2 ? '✗' : '!'), `${r.severity}: ${r.note}`);
+    // One problem can touch several topics. It is still one thing to fix.
+    const same = new Map();
+    for (const r of [...problems].sort((a, b) => order[a.severity] - order[b.severity] || a.n - b.n)) same.set(r.note, [...(same.get(r.note) || []), r]);
+    for (const [note, list] of same) {
+      const bad = order[list[0].severity] < 2;
+      row(list[0], c(bad ? '1;31' : '33', bad ? '✗' : '!'), `${list[0].severity}: ${note}${list.length > 1 ? `. Also: ${list.slice(1).map((r) => r.title).join(', ')}` : ''}`);
+    }
     out.push('');
   }
   const asks = rows.filter((r) => r.status === 'ask');
   if (asks.length) {
-    out.push(` ${c('1', 'Only you know')}  ${dim('(the code cannot show it; answer in .preflightrc.json under "answers")')}`);
-    for (const r of asks) row(r, c('36', '?'), r.note);
+    // Forty questions at once get no answers. The ones that cost data or money come first.
+    const first = all ? asks : FIRST.map((n) => asks.find((r) => r.n === n)).filter(Boolean).slice(0, 7);
+    const rest = asks.filter((r) => !first.includes(r));
+    out.push(` ${c('1', 'Only you know')}  ${dim(all ? '(the code cannot show it)' : 'answer these first')}`);
+    for (const r of first) row(r, c('36', '?'), r.note);
+    if (rest.length) out.push(`   ${dim('and later:')} ${wrap(rest.map((r) => r.title).join(', '), 97, 3)}`);
+    out.push(`   ${dim(`Save an answer: preflight production . --answer ${(first[0] || asks[0]).n}="..."`)}`);
     out.push('');
   }
   for (const s of ['in-place', 'answered', 'clear', 'later']) {
@@ -40,7 +51,7 @@ export function prettyTopics(rows, name, { color = true, all = false } = {}) {
     else out.push(`   ${wrap(list.map((r) => r.title).join(', '), 108, 3)}`);
     out.push('');
   }
-  if (!all) out.push(` ${dim('--all shows where each one was seen, and why the others are not needed.')}`, '');
+  if (!all) out.push(` ${dim('--all shows every question, where each one was seen, and why the others are not needed.')}`, '');
   return out.join('\n');
 }
 

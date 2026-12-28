@@ -21,7 +21,7 @@ One command finds the leaked keys, open databases and unprotected endpoints that
 $ npx github:aijacob/preflight
 
  preflight 1.3.0  ·  my-saas
- Next.js 15.1.2 · Supabase · Stripe · OpenAI  ·  27 files  ·  0.1s  ·  371 rules
+ Next.js 15.1.2 · Supabase · Stripe · OpenAI  ·  27 files  ·  0.1s  ·  401 rules
 
   CRITICAL   Supabase table without Row Level Security  database/rls-disabled
    supabase/migrations/20250101000000_init.sql:1
@@ -159,13 +159,13 @@ The skill pairs this with a [verify playbook](skills/preflight/references/verify
 
 ## What it checks
 
-371 rules across 16 areas, tuned against real open-source apps to keep noise low.
+401 rules across 16 areas, tuned against real open-source apps to keep noise low.
 
 | Area | Examples |
 |---|---|
 | **Secrets** (78 providers) | Stripe, OpenAI, Anthropic, AWS, GitHub, Supabase `service_role` and `sb_secret_`, SendGrid, Slack, Twilio, database URLs with passwords, private keys, hardcoded fallbacks like `process.env.JWT_SECRET \|\| "dev"` |
 | **Client exposure** | Secrets in `NEXT_PUBLIC_` / `VITE_` / `EXPO_PUBLIC_` vars, `process.env` inlined into bundles, admin clients imported by client components, committed or un-ignored `.env` files, env files, dumps, backups and keys inside `public/` or `static/` |
-| **Database access** | Supabase tables without RLS, policies that are `true` or never check the user, "any logged-in user" policies, `user_metadata` in policies, SECURITY DEFINER RPCs, views that bypass RLS, public buckets, Firebase test mode and open rules |
+| **Database access** | Supabase tables without RLS, policies that are `true` or never check the user, "any logged-in user" policies, `user_metadata` in policies, SECURITY DEFINER RPCs, functions that run any SQL they are given, views that bypass RLS or show the login table, migrations that lose data or lock a live table, public buckets, Firebase test mode and open rules |
 | **Auth & access control** | Mutating routes and Server Actions with no auth, `userId`/`role` taken from the request body, mass assignment, IDOR, unprotected admin areas, `jwt.decode` for auth, `alg: none`, weak/hardcoded signing secrets, plaintext passwords and weak hashes, sign-ups with no password policy, logins with no lockout, reset links that never expire or work twice, cookies without HttpOnly/Secure/SameSite, missing or disabled CSRF protection, `Math.random()` tokens, `getSession()` trusted on the server, JWTs that never expire, sessions kept across login, and **peer outliers**: the one route that skips the auth or admin-role check its sibling routes all make |
 | **Payments & webhooks** | Stripe webhooks without `constructEvent`, signature checked against re-serialized JSON, unverified Clerk/Svix/GitHub/Shopify webhooks, prices taken from the client, fulfilment on the success page |
 | **AI cost & abuse** | API keys in the browser, AI endpoints with no auth or rate limit (denial of wallet), client-chosen models, user input in system prompts, model output run as code, raw HTML or SQL, MCP tools that build shell commands from their arguments |
@@ -173,7 +173,7 @@ The skill pairs this with a [verify playbook](skills/preflight/references/verify
 | **Web hardening** | HTTPS not enforced, CORS `*` with credentials, missing CSP/HSTS/clickjacking protection, request data saved without server-side validation, uploads with no type or size checks, public source maps, debug mode and dev error pages, disabled TLS verification, open image proxies, Server Actions accepting any origin, page sizes taken from the request with no maximum |
 | **Supply chain** | Vulnerable Next.js versions (including CVE-2025-29927 and React2Shell CVE-2025-55182, through the November 2026 release), vulnerable `react-server-dom-*` and `sharp`, live [OSV.dev](https://osv.dev) lookups for every lockfile (npm, pnpm, yarn, bun, PyPI, Go, crates.io, RubyGems, Packagist) with a note on whether your code actually imports each vulnerable package, packages that do not exist on the registry (AI hallucinations), typosquats, deprecated and far-outdated packages, unused dependencies, unpinned versions, missing lockfiles, and versions published in the last three days. Flaws on CISA's list of the ones attackers use come first |
 | **Infrastructure** | Secrets baked into Docker images, root containers, databases published on `0.0.0.0`; Kubernetes (privileged pods, cluster admin, secrets in git, no probes or limits), Helm defaults, Terraform (public buckets and databases, open ports, wildcard IAM, roles any GitHub repository can take on, no backups, local state), Compose and nginx (alias traversal, cached private pages) |
-| **Production readiness** | What breaks after launch: balances two requests can spend twice, webhooks and payments handled twice, one user's page or variable served to another, calls without timeouts, retries without a pause, queues that loop for ever, WebSockets and cron routes open to anyone, OAuth without `state`, rate limits in the memory of one server, N+1 queries, memory that only grows, schema pushes on deploy |
+| **Production readiness** | What breaks after launch: balances two requests can spend twice or the browser sets itself, writes that never run or fail in silence, uploads on a disk that is wiped, one failing request that stops the server, webhooks and payments handled twice, one user's page or variable served to another, calls without timeouts, retries without a pause, queues that loop for ever, WebSockets and cron routes open to anyone, OAuth without `state`, rate limits in the memory of one server, N+1 queries, memory that only grows, schema pushes on deploy |
 | **CI/CD** | `pull_request_target` pwn requests, `${{ github.event.* }}` script injection, privileged writes to `GITHUB_ENV`, actions whose tags were hijacked before (tj-actions, reviewdog, Trivy), shared caches in release jobs, tokens left in artifacts, bot checks anyone can pass, self-hosted runners open to pull requests, `write-all` tokens, and AI agents in workflows that take orders from strangers |
 | **Agent & editor files** | What runs when someone opens the folder: files the Shai-Hulud worms leave behind, hooks, editor tasks and dev containers that start hidden scripts, settings that send your agent's traffic elsewhere or switch its prompts off, MCP servers with attack tools or open to the whole network, invisible text and hidden comments in `CLAUDE.md`, `AGENTS.md`, rules and skills, links that lead to settings files, install scripts that download code |
 | **Repository hygiene** | Committed SSH keys, keystores, Terraform state, `.npmrc` tokens, database dumps, and secrets buried in git history |
@@ -191,13 +191,14 @@ Rate limiting, idempotency, backups, race conditions, N+1 queries, dead letter q
 ```bash
 npx github:aijacob/preflight production .            # the short version
 npx github:aijacob/preflight production . --all      # where each one was seen, and why others can wait
+npx github:aijacob/preflight production . --answer 84="Nightly, restored on 2 December"
 ```
 
 Each topic gets one honest answer:
 
 - **To fix**: a rule found a problem, with the file and line.
 - **In place** or **Checked, no problem found**.
-- **Only you know**: one plain question the code cannot answer ("When did you last restore a backup?"). Put your answer in `.preflightrc.json` and it stops asking.
+- **Only you know**: one plain question the code cannot answer ("When did you last restore a backup?"). The seven that cost the most come first. `--answer` saves what you reply, and it stops asking.
 - **Not needed now**, and why. A small app is not worse for having no shards, no Kubernetes and no second region.
 
 The full list with the rules behind each topic: [docs/production-topics.md](docs/production-topics.md).

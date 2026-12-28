@@ -5,7 +5,7 @@ description: Pre-launch security audit for AI-built and vibe-coded apps. Works t
 
 # preflight
 
-A security audit that runs before you ship. The bundled scanner (`scripts/preflight.mjs`, Node 18+, zero dependencies) checks code against 371 rules grouped into a 27-point checklist. This file tells you how to go through that checklist one item at a time, fix, test every fix and report.
+A security audit that runs before you ship. The bundled scanner (`scripts/preflight.mjs`, Node 18+, zero dependencies) checks code against 401 rules grouped into a 27-point checklist. This file tells you how to go through that checklist one item at a time, fix, test every fix and report.
 
 Paths below are relative to this skill's folder. Run the scanner with `node <skill-dir>/scripts/preflight.mjs`, where `<skill-dir>` is the directory that contains this SKILL.md.
 
@@ -89,7 +89,7 @@ For "Fort Knox", "full audit", "deepest check", or anything that will handle rea
 `preflight production <project>` goes through 111 topics (rate limiting, caching, idempotency, races, queues, backups, scaling, monitoring, on-call and so on). The reference is `references/production-topics.md`.
 
 1. **To fix**: verify and fix each one like a checklist item, money and other people's data first. Recipes are in section 14 of `references/fix-playbooks.md`.
-2. **Only you know**: ask the user, a few at a time and in their words, starting with backups, alerts, spending limits and rollback. Write each answer under `answers` in `.preflightrc.json` (`"answers": { "84": "Restored on 2 December" }`). Never write an answer they did not give.
+2. **Only you know**: ask the user, a few at a time and in their words, starting with backups, alerts, spending limits and rollback. Save each answer with `preflight production <project> --answer 84="Restored on 2 December"`. Never write an answer they did not give.
 3. **Not needed now**: leave it. Do not add Kubernetes, sharding, a message broker or a second region to a small app because it is on a list. When they ask, give the reason in the output.
 
 `In place` means a sign of it was seen in the code, not that it works. Check the ones that matter (backups, rate limits, alerts) before you report them as done.
@@ -120,7 +120,7 @@ preflight --baseline .preflight-baseline.json --update-baseline   # accept curre
 preflight init --ci --hook       # GitHub Action + git pre-commit hook
 preflight init --review          # AI review of every pull request (GitHub Actions)
 preflight --sarif out.sarif      # for GitHub code scanning
-preflight production .           # the 111 production topics (--all, --format md|json)
+preflight production .           # the 111 production topics (--all, --format md|json, --answer 84="...")
 preflight threat-model . -o THREAT-MODEL.md   # draft threat model (--format json: entry-point inventory)
 preflight review plan|merge|status            # deep review plumbing (see references/deep-review.md)
 ```

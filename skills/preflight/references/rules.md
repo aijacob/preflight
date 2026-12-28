@@ -1,6 +1,6 @@
 # preflight rules
 
-371 rules across 16 areas. Generated from the rule registry; do not edit by hand.
+401 rules across 16 areas. Generated from the rule registry; do not edit by hand.
 
 ## Secrets
 
@@ -724,6 +724,14 @@ Everything in public/, static/ and similar folders is downloadable by anyone at 
 
 ## Database access
 
+### database/auth-users-exposed
+
+**View shows the login table to the public** · default severity: high · confidence: high · CWE-200
+
+A view in the public schema that reads `auth.users` is served by the API with the rights of its owner: names, email addresses and phone numbers of all your users.
+
+**Fix:** Keep what the app may show in a `profiles` table with its own policies, and drop the view or give it `security_invoker = on`.
+
 ### database/definer-rpc-writes
 
 **SECURITY DEFINER RPC writes data without checking the caller** · default severity: high · confidence: medium · CWE-284
@@ -764,6 +772,54 @@ PostgreSQL does not index these by itself. Every join, every list per owner, eve
 
 **Fix:** Add an index: `@@index([userId])` in Prisma, `CREATE INDEX CONCURRENTLY ON orders (user_id)` in SQL.
 
+### database/function-runs-any-sql
+
+**Database function that runs whatever SQL it is given** · default severity: critical · confidence: high · CWE-89
+
+Functions in the public schema can be called from the browser with your public key. This one executes the text it receives, so anyone can read, change and delete everything, past every policy.
+
+**Fix:** Delete the function. AI tools add one (often called `exec_sql`) to run migrations: use `supabase db push` for that. If you need it, move it to a private schema and `REVOKE EXECUTE ... FROM public, anon, authenticated`.
+
+### database/migration-breaks-running-app
+
+**Migration breaks the version that is still running** · default severity: medium · confidence: medium
+
+During a deploy the old code runs for a while against the new schema. It still asks for the old name, so visitors get errors, and going back to the old version no longer works.
+
+**Fix:** Do it in steps: add the new column or table, write to both, copy the old rows, switch the reading, and remove the old one in a later release. A view with the old name also works for tables.
+
+### database/migration-concurrent-in-transaction
+
+**Concurrent index inside a transaction** · default severity: medium · confidence: high
+
+PostgreSQL refuses `CONCURRENTLY` in a transaction, so this migration always fails.
+
+**Fix:** Take it out of BEGIN and COMMIT, and put it alone in its own file, because most tools wrap a file with several statements in one transaction.
+
+### database/migration-fails-on-existing-rows
+
+**Migration fails as soon as the table has rows** · default severity: medium · confidence: high
+
+A new required column without a default has no value for the rows that are already there. It passes on an empty database and stops the deploy in production.
+
+**Fix:** Add a DEFAULT, or add the column without NOT NULL, fill it, and then set NOT NULL.
+
+### database/migration-locks-table
+
+**Migration locks a table while it works** · default severity: low · confidence: high · CWE-667
+
+PostgreSQL blocks writes (or everything) on the table until the whole of it has been read or rewritten. On a big table the app stands still for minutes.
+
+**Fix:** Indexes: `CREATE INDEX CONCURRENTLY`, alone in its file. Foreign keys and checks: add them `NOT VALID`, then `VALIDATE CONSTRAINT` in the next migration. Set `lock_timeout` so a blocked migration gives up instead of blocking everyone.
+
+### database/migration-loses-data
+
+**Migration deletes data for good** · default severity: medium · confidence: high
+
+There is no undo: going back to the previous version of the code does not bring the data back.
+
+**Fix:** Take a backup first and check that it restores. For a column, ship the code that no longer uses it, wait a few days, and drop it in a later migration. Give every DELETE and UPDATE a WHERE.
+
 ### database/policy-allows-anyone
 
 **RLS policy lets anyone write** · default severity: critical · confidence: high · CWE-284
@@ -787,6 +843,14 @@ The policy only checks that someone is logged in (`auth.role() = 'authenticated'
 This SELECT policy returns rows to anyone without checking the user. Fine for public content (blog posts, products), a data leak for anything personal.
 
 **Fix:** If the table holds personal data, scope reads to the owner: `using ((select auth.uid()) = user_id)`.
+
+### database/policy-slow-per-row
+
+**Policy asks who the user is for every row** · default severity: low · confidence: high · CWE-1067
+
+Written as `auth.uid()`, the function runs once per row. Counting 200,000 rows took 177 ms that way and 11 ms with the fix, on the same PostgreSQL 16.
+
+**Fix:** Wrap it: `(select auth.uid()) = user_id`. PostgreSQL then asks once per query. The meaning stays the same.
 
 ### database/policy-user-metadata
 
@@ -2118,6 +2182,14 @@ Requests with no login get this role. If the API server can be reached, so can e
 
 **Fix:** Remove `system:anonymous` and `system:unauthenticated` from the subjects.
 
+### infra/k8s-blocks-maintenance
+
+**Disruption budget that allows no disruption** · default severity: low · confidence: high
+
+Nodes can then never be emptied, so cluster upgrades and security patches of the nodes hang.
+
+**Fix:** Run at least two replicas and set `maxUnavailable: 1`.
+
 ### infra/k8s-cluster-admin
 
 **Kubernetes role that can do everything** · default severity: high · confidence: high · CWE-269
@@ -2190,6 +2262,22 @@ A LoadBalancer or NodePort service on a database port puts the database on the n
 
 **Fix:** Use `type: ClusterIP`. For your own access use `kubectl port-forward` or a VPN.
 
+### infra/k8s-removed-api
+
+**Kubernetes API version that no longer exists** · default severity: medium · confidence: high
+
+The cluster refuses this file, or will after its next upgrade, in the middle of a deploy.
+
+**Fix:** Change `apiVersion` to the current one, and check the fields that moved.
+
+### infra/k8s-risky-rights
+
+**Kubernetes role that leads to full control** · default severity: medium · confidence: high · CWE-269
+
+Reading secrets, starting pods or opening a shell in them is enough to take over other apps in the cluster, and often the cluster.
+
+**Fix:** Name the one secret with `resourceNames`, and drop `pods/exec` and the right to create pods, roles or bindings.
+
 ### infra/k8s-runs-as-root
 
 **Kubernetes workload may run as root** · default severity: low · confidence: medium · CWE-250
@@ -2197,6 +2285,14 @@ A LoadBalancer or NodePort service on a database port puts the database on the n
 Nothing here stops the container from running as root, so a bug in the app is a bug with root rights inside the container.
 
 **Fix:** Set `securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false }` on the pod or container.
+
+### infra/k8s-same-probes
+
+**Kubernetes restarts pods that are only busy** · default severity: low · confidence: high
+
+The liveness probe asks the same question as the readiness probe. Under load, or while the database is slow, all pods fail it together and are restarted, which makes it worse.
+
+**Fix:** Let the liveness probe check only that the process answers, on its own path, with a higher `failureThreshold`.
 
 ### infra/nginx-alias-traversal
 
@@ -2222,6 +2318,14 @@ The proxy is told to ignore the app's Cache-Control or Set-Cookie headers, so a 
 
 **Fix:** Remove `Cache-Control` and `Set-Cookie` from `proxy_ignore_headers`, and add `proxy_cache_bypass` and `proxy_no_cache` for requests with a session cookie or Authorization header.
 
+### infra/nginx-cors-any
+
+**nginx lets every website read signed-in answers** · default severity: high · confidence: high · CWE-942
+
+The answer repeats whatever origin asked and allows cookies, so any page your user opens can read their data.
+
+**Fix:** Use a `map` with your own addresses, and send the header only for those.
+
 ### infra/nginx-header-injection
 
 **nginx puts the decoded path into a header** · default severity: medium · confidence: high · CWE-93
@@ -2230,6 +2334,14 @@ The proxy is told to ignore the app's Cache-Control or Set-Cookie headers, so a 
 
 **Fix:** Use `$request_uri` in redirects and headers.
 
+### infra/nginx-headers-lost
+
+**nginx drops the security headers for part of the site** · default severity: medium · confidence: high · CWE-693
+
+As soon as a `location` has one `add_header` of its own, it no longer gets any of those set above it. The pages under it are served without them.
+
+**Fix:** Repeat all headers in that location, put them in a file and `include` it in both places, or on nginx 1.29.3 and newer use `add_header_inherit merge;`.
+
 ### infra/nginx-old-tls
 
 **nginx accepts old TLS versions** · default severity: medium · confidence: high · CWE-326
@@ -2237,6 +2349,22 @@ The proxy is told to ignore the app's Cache-Control or Set-Cookie headers, so a 
 SSL 3, TLS 1.0 and TLS 1.1 have known weaknesses and were retired years ago.
 
 **Fix:** Use `ssl_protocols TLSv1.2 TLSv1.3;`.
+
+### infra/nginx-open-proxy
+
+**Visitor chooses where nginx connects to** · default severity: high · confidence: high · CWE-918
+
+The target comes from the request, so anyone can use your server to reach your internal network or the cloud metadata service.
+
+**Fix:** Name the target yourself, or pick it from a `map` with fixed entries.
+
+### infra/nginx-status-public
+
+**nginx status page open to everyone** · default severity: low · confidence: high · CWE-497
+
+It shows how busy the server is, which helps to time an attack.
+
+**Fix:** Add `allow 127.0.0.1; deny all;` to that location.
 
 ### infra/tf-assume-role-anyone
 
@@ -2360,6 +2488,14 @@ What passes through here can be read or changed on the way.
 
 ## Production readiness
 
+### production/async-route-crash
+
+**One failing request stops the whole server** · default severity: medium · confidence: medium · CWE-248
+
+Express 4 does not catch errors in async handlers. When the await fails, Node ends the process, and every visitor is cut off. Whoever finds an input that fails can keep the site down.
+
+**Fix:** Upgrade to Express 5, which passes such errors to the error handler, or import `express-async-errors`, or put a try and catch in every async handler.
+
 ### production/auth-bypass-switch
 
 **Setting that turns a security check off** · default severity: medium · confidence: high · CWE-489
@@ -2375,6 +2511,22 @@ One wrong variable in production opens the app, and nothing on screen shows it.
 One request with a body of a few gigabytes fills the memory and stops the server.
 
 **Fix:** Count the bytes and stop with 413 above your limit, or use a parser with a `limit` of about 1 MB.
+
+### production/browser-sets-balance
+
+**Browser decides the balance or the plan** · default severity: high · confidence: medium · CWE-602
+
+This runs on the visitor's own machine. Whoever opens the developer tools can send any number of credits or a paid plan, and a policy that lets people edit their own row allows it.
+
+**Fix:** Change it on the server only: in a webhook, an Edge Function or a database function that checks the payment. Then stop users from changing it: `REVOKE UPDATE ON profiles FROM authenticated; GRANT UPDATE (full_name, avatar_url) ON profiles TO authenticated;`. Taking away only the one column does nothing while the whole table is granted.
+
+### production/cache-never-expires
+
+**Cache entry without an expiry** · default severity: low · confidence: medium · CWE-770
+
+It stays until someone deletes it: visitors keep seeing old data, and Redis fills up until it refuses writes or throws away other keys.
+
+**Fix:** Give every cache key a lifetime: `redis.set(key, value, 'EX', 300)` or `{ ex: 300 }`.
 
 ### production/call-in-transaction
 
@@ -2408,6 +2560,14 @@ The tolerance is there for clocks that differ by seconds. This much keeps stolen
 
 **Fix:** Use 30 to 60 seconds, and keep the server's clock in sync with NTP.
 
+### production/crash-ignored
+
+**Server keeps going after a crash** · default severity: low · confidence: high · CWE-755
+
+After an uncaught exception the state of the process is unknown: locks held, answers never sent. Carrying on hides the bug and serves broken pages.
+
+**Fix:** Log the error, then `process.exit(1)` and let the host start a fresh one.
+
 ### production/cron-endpoint-open
 
 **Scheduled job anyone can start** · default severity: medium · confidence: high · CWE-306
@@ -2416,6 +2576,14 @@ The address of a cron route is easy to guess. Anyone can run the job as often as
 
 **Fix:** Compare the `Authorization` header with `Bearer ${process.env.CRON_SECRET}` and answer 401 otherwise. Make the job skip when another run is still going.
 
+### production/dev-server-in-production
+
+**Development server used in production** · default severity: medium · confidence: high · CWE-489
+
+It is slow, serves one visitor at a time or rebuilds on each request, and shows source code and stack traces.
+
+**Fix:** Build first and start the real server: `next build` and `next start`, `vite build` behind a web server, `gunicorn` or `uvicorn` without `--reload`.
+
 ### production/effect-no-cleanup
 
 **Timer or connection left open by a component** · default severity: low · confidence: high · CWE-772
@@ -2423,6 +2591,14 @@ The address of a cron route is easy to guess. Anyone can run the job as often as
 Each time the component appears it starts another one, so the page gets slower and sends more and more requests.
 
 **Fix:** Return a function from the effect that calls `clearInterval`, `close()` or `removeEventListener`.
+
+### production/error-swallowed
+
+**Failed write or payment is silently ignored** · default severity: low · confidence: medium · CWE-390
+
+The catch block does nothing, so an order that was not saved looks like one that was. You find out from the customer.
+
+**Fix:** Report the error (Sentry or your logger) and tell the caller, or throw it again.
 
 ### production/event-loop-blocked
 
@@ -2439,6 +2615,22 @@ This call blocks the one thread that serves everybody. While it runs, no other r
 Every open tab sends a request every second or two, also in the background. A thousand visitors are half a million requests an hour, and you pay for each.
 
 **Fix:** Poll every 15 to 30 seconds and stop while the tab is hidden, or use Server-Sent Events or a WebSocket.
+
+### production/files-on-local-disk
+
+**Uploads saved on a disk that is wiped** · default severity: medium · confidence: medium
+
+Serverless functions and containers start with an empty disk after each deploy or restart, and a second copy of the app does not see the files at all. What people uploaded is gone.
+
+**Fix:** Send files to object storage (Supabase Storage, S3, R2, Vercel Blob), or mount a volume on that folder.
+
+### production/get-changes-data
+
+**Opening a link changes data** · default severity: medium · confidence: medium · CWE-650
+
+Browsers, link previews, mail scanners and search engines open GET addresses on their own, and a picture on another site can do it as your signed-in user. Each time, this runs.
+
+**Fix:** Do the change in a POST (or a Server Action), and let GET only read.
 
 ### production/grpc-no-tls
 
@@ -2511,6 +2703,14 @@ Each one opens its own pool of connections, so the database reaches its limit se
 Entries are added per request or per visitor and never removed. The server slows down, then crashes, and anyone can speed that up with random keys.
 
 **Fix:** Remove entries after a time and set a maximum size (`lru-cache` with `max` and `ttl`), or keep them in Redis with an expiry.
+
+### production/message-from-anywhere
+
+**Page obeys messages from any other site** · default severity: medium · confidence: medium · CWE-346
+
+Any page that embeds or opens yours can send it a message. Without a look at the sender it does what the message says.
+
+**Fix:** Start the handler with `if (event.origin !== 'https://your-site.example') return;`.
 
 ### production/needs-a-running-server
 
@@ -2600,6 +2800,14 @@ A message that can never succeed is delivered again at once, thousands of times 
 
 **Fix:** Count the tries and send the message to a dead letter queue after about five (`nack(msg, false, false)` with a `deadLetterExchange`), and alert on that queue.
 
+### production/redirect-in-try
+
+**Next.js redirect caught as an error** · default severity: low · confidence: high
+
+`redirect()` and `notFound()` work by throwing. Inside this try the catch block gets them, so the user stays on the page or sees an error.
+
+**Fix:** Call `redirect()` after the try block, or pass such errors on with `unstable_rethrow(error)` at the top of the catch.
+
 ### production/retry-charges-twice
 
 **Payment retried without an idempotency key** · default severity: high · confidence: high · CWE-837
@@ -2640,6 +2848,14 @@ There is no history, no review and no way back, and a rename can drop a column w
 
 **Fix:** Run `prisma migrate deploy` or `drizzle-kit migrate` in the deploy step, and keep `push` for local work.
 
+### production/server-calls-itself
+
+**Server fetches its own API over the internet** · default severity: low · confidence: medium
+
+Each page then needs two requests, two cold starts and two bills, sends no cookies along, and fails during the build when the site is not up yet.
+
+**Fix:** Move the code behind the route into a function and call that from both places.
+
 ### production/server-no-timeout
 
 **Web server without timeouts** · default severity: low · confidence: high · CWE-400
@@ -2679,6 +2895,14 @@ Fraudsters use such endpoints to send thousands of messages to expensive numbers
 The timer or subscription is never stopped, so every page reload adds one more, for ever.
 
 **Fix:** Stop it when the connection closes: `req.on('close', ...)`, `request.signal.addEventListener('abort', ...)`, or `cancel()` of the ReadableStream.
+
+### production/task-may-vanish
+
+**Background task that Python may throw away** · default severity: low · confidence: high
+
+The event loop keeps only a weak reference to a task. Without one of your own it can be collected in the middle of its work, without an error.
+
+**Fix:** Keep it in a set until it is done (`tasks.add(t); t.add_done_callback(tasks.discard)`), or use a TaskGroup.
 
 ### production/unbounded-fan-out
 
@@ -2743,6 +2967,22 @@ That is the default of `ws`. A few clients sending the largest message fill the 
 The function may be frozen the moment it answers. The mail, log or update is then sent sometimes, which is harder to notice than never.
 
 **Fix:** Await it, or hand it over with `after()` (Next.js), `waitUntil()` (Vercel, Cloudflare) or a queue.
+
+### production/write-error-ignored
+
+**Supabase write whose error is never looked at** · default severity: low · confidence: medium · CWE-252
+
+supabase-js does not throw. When a policy or a constraint refuses the write, this line carries on and the user is told that it worked.
+
+**Fix:** Read the error: `const { error } = await supabase.from(...)...; if (error) throw error;`, or add `.throwOnError()`.
+
+### production/write-never-runs
+
+**Database write that never happens** · default severity: medium · confidence: high · CWE-252
+
+Prisma and Supabase send a query only when something awaits it. This line builds the query and throws it away, without an error.
+
+**Fix:** Put `await` in front of it.
 
 ### production/writes-not-atomic
 
