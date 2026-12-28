@@ -9,7 +9,7 @@
 A security audit for apps built with Claude, Cursor, Lovable, Bolt and friends.
 One command finds the leaked keys, open databases and unprotected endpoints that AI coding tools leave behind, checks your app against a 27-point pre-launch checklist, fixes it with you, tests every fix and gives your app a ship score.
 
-[![MIT license](https://img.shields.io/badge/license-MIT-2ea44f)](LICENSE)
+[![Apache 2.0 license](https://img.shields.io/badge/license-Apache_2.0-2ea44f)](LICENSE)
 [![Node 18+](https://img.shields.io/badge/node-%3E%3D18-339933)](package.json)
 [![Zero dependencies](https://img.shields.io/badge/dependencies-0-1f6feb)](package.json)
 [![Claude skill](https://img.shields.io/badge/Claude-skill%20%2B%20plugin-d97757)](skills/preflight/SKILL.md)
@@ -364,4 +364,10 @@ Rules live in [`skills/preflight/scripts/lib/rules/`](skills/preflight/scripts/l
 
 ## License
 
-MIT © 2026 [Athul Iyju Jacob](https://athuliyjujacob.com)
+Apache 2.0 © 2026 [Athul Iyju Jacob](https://athuliyjujacob.com)
+
+**Using preflight in your own project?** If you share it or something built on it, keep the [NOTICE](https://github.com/aijacob/preflight/blob/main/NOTICE) file with it, as the license asks. A visible credit is optional and always welcome:
+
+```md
+[![Made with preflight](https://img.shields.io/badge/made_with-preflight-2ea44f)](https://github.com/aijacob/preflight)
+```

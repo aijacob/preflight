@@ -13,7 +13,8 @@
     "action.yml",
     "review/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",
@@ -41,7 +42,7 @@
     "sarif"
   ],
   "author": "Athul Iyju Jacob (https://athuliyjujacob.com)",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "homepage": "https://github.com/aijacob/preflight#readme",
   "repository": {
     "type": "git",
