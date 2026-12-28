@@ -1,6 +1,6 @@
 # preflight rules
 
-282 rules across 15 areas. Generated from the rule registry; do not edit by hand.
+371 rules across 16 areas. Generated from the rule registry; do not edit by hand.
 
 ## Secrets
 
@@ -755,6 +755,14 @@ These Security Rules let anyone on the internet read or write the data with noth
 Test-mode rules (`request.time < timestamp.date(...)`) allow anyone to read and write everything until the date passes, then break your app.
 
 **Fix:** Replace them with per-collection rules that check `request.auth.uid`.
+
+### database/foreign-key-no-index
+
+**Foreign key without an index** · default severity: low · confidence: medium · CWE-1067
+
+PostgreSQL does not index these by itself. Every join, every list per owner, every delete of a parent row and every RLS policy on this column reads the whole table.
+
+**Fix:** Add an index: `@@index([userId])` in Prisma, `CREATE INDEX CONCURRENTLY ON orders (user_id)` in SQL.
 
 ### database/policy-allows-anyone
 
@@ -1738,6 +1746,14 @@ With `insecure-external-code-execution: allow`, a new version's build script run
 
 **Fix:** Remove the line or set it to `deny`.
 
+### ci/deploy-without-tests
+
+**Deploys without running the tests** · default severity: low · confidence: medium
+
+The project has tests, but the workflow puts new code online without running them.
+
+**Fix:** Add a test job and let the deploy job wait for it with `needs: test`.
+
 ### ci/env-file-injection
 
 **Privileged workflow writes untrusted data to GITHUB_ENV or GITHUB_PATH** · default severity: high · confidence: high · CWE-78
@@ -1998,6 +2014,14 @@ This path is one the Shai-Hulud family writes into repositories it has infected.
 
 ## Infrastructure
 
+### infra/compose-database-no-volume
+
+**Database in Compose without a volume** · default severity: medium · confidence: medium
+
+The data lives inside the container. The next `docker compose up` with a new image, or a `down`, deletes it.
+
+**Fix:** Mount a named volume on the data folder and back it up off this server.
+
 ### infra/compose-default-password
 
 **Default database password in compose file** · default severity: medium · confidence: high · CWE-1393
@@ -2014,6 +2038,14 @@ Mapping a database port as `5432:5432` publishes it on every network interface o
 
 **Fix:** Bind to localhost (`"127.0.0.1:5432:5432"`) or remove the port mapping and connect over the compose network.
 
+### infra/compose-privileged
+
+**Compose service can take over its host** · default severity: high · confidence: high · CWE-250
+
+A privileged container, the Docker socket or the host's root folder gives whoever breaks into this service the whole server.
+
+**Fix:** Remove `privileged`, the Docker socket and host mounts. If a tool needs the socket, put a filtering socket proxy in front and mount it read-only.
+
 ### infra/docker-copies-env
 
 **Docker build copies .env into the image** · default severity: high · confidence: high · CWE-538
@@ -2021,6 +2053,22 @@ Mapping a database port as `5432:5432` publishes it on every network interface o
 `COPY . .` without a .dockerignore that excludes .env bakes your local secrets into the image.
 
 **Fix:** Add a .dockerignore with `.env*`, `.git`, `node_modules` and anything else private.
+
+### infra/dockerfile-floating-base
+
+**Base image without a fixed version** · default severity: low · confidence: high · CWE-1104
+
+The next build can bring a new major version that breaks the app, on a day when you changed nothing.
+
+**Fix:** Name the version (`node:22-bookworm-slim`), or better a digest that Dependabot or Renovate updates.
+
+### infra/dockerfile-npm-start
+
+**Container started through npm or a shell** · default severity: low · confidence: high
+
+npm and `sh` do not pass the stop signal on, so the app is killed hard after ten seconds on every deploy.
+
+**Fix:** Start the program itself in list form: `CMD ["node", "server.js"]`.
 
 ### infra/dockerfile-root
 
@@ -2037,6 +2085,672 @@ If the app is compromised, the attacker is root inside the container, which make
 ENV/ARG values are stored in the image layers and visible to anyone who can pull the image (`docker history`).
 
 **Fix:** Pass secrets at runtime (`docker run -e`, orchestrator secrets) or use BuildKit `--mount=type=secret` for build-time secrets.
+
+### infra/dockerfile-slow-builds
+
+**Docker build cannot reuse installed packages** · default severity: info · confidence: high
+
+All files are copied before the packages are installed, so every change to any file installs everything again.
+
+**Fix:** Copy the manifest and lockfile first, install, then copy the rest.
+
+### infra/helm-default-password
+
+**Password written in Helm values** · default severity: medium · confidence: high · CWE-1392
+
+Everyone who installs the chart without changing it gets the same password, and it stays in git.
+
+**Fix:** Leave the value empty and fail the install with `required`, or point to an `existingSecret`.
+
+### infra/helm-loose-dependency
+
+**Helm dependency not pinned or fetched over HTTP** · default severity: low · confidence: high · CWE-1104
+
+The next `helm dependency update` can bring in other code than the one you tested.
+
+**Fix:** Use an exact `version`, an https or oci repository, and commit Chart.lock.
+
+### infra/k8s-anonymous-access
+
+**Kubernetes role given to anonymous users** · default severity: critical · confidence: high · CWE-306
+
+Requests with no login get this role. If the API server can be reached, so can everything the role allows.
+
+**Fix:** Remove `system:anonymous` and `system:unauthenticated` from the subjects.
+
+### infra/k8s-cluster-admin
+
+**Kubernetes role that can do everything** · default severity: high · confidence: high · CWE-269
+
+Whoever takes over a pod with this role controls the cluster: every secret, every workload.
+
+**Fix:** List the exact `resources` and `verbs` the workload uses. Keep `cluster-admin` for people, not for pods.
+
+### infra/k8s-cronjob-overlap
+
+**Kubernetes CronJob can overlap itself** · default severity: low · confidence: high · CWE-362
+
+The default is to start the next run even when the last one is still going. Two runs at once send mail twice or bill twice.
+
+**Fix:** Set `concurrencyPolicy: Forbid` (and `startingDeadlineSeconds`), and make the job safe to run twice.
+
+### infra/k8s-floating-image
+
+**Kubernetes image with no fixed version** · default severity: low · confidence: high · CWE-1104
+
+`latest` changes underneath you: two pods of one deployment can run different code, and there is no version to roll back to.
+
+**Fix:** Use a version tag or a digest, and change it on each release.
+
+### infra/k8s-ingress-no-tls
+
+**Ingress without TLS** · default severity: medium · confidence: high · CWE-319
+
+Traffic to these hosts, logins included, can travel unencrypted.
+
+**Fix:** Add a `tls:` block with a certificate (cert-manager issues and renews them), and redirect HTTP to HTTPS.
+
+### infra/k8s-no-memory-limit
+
+**Kubernetes container without a memory limit** · default severity: low · confidence: high · CWE-770
+
+One leaking or attacked pod can use up the node and take its neighbours down. Without requests, autoscaling has nothing to measure either.
+
+**Fix:** Set `resources.requests` for cpu and memory, and `resources.limits.memory`.
+
+### infra/k8s-no-readiness-probe
+
+**Kubernetes workload without a readiness probe** · default severity: low · confidence: high
+
+Traffic reaches a new pod before the app can answer, so every rolling deploy drops requests, and a stuck pod stays in rotation.
+
+**Fix:** Add a `readinessProbe` on a cheap health endpoint. Add a `livenessProbe` that checks only the process itself, never the database.
+
+### infra/k8s-plain-secret
+
+**Kubernetes Secret with its value in the repository** · default severity: high · confidence: high · CWE-312
+
+Base64 is an encoding, not encryption. Everyone who can read this repository can read the secret.
+
+**Fix:** Rotate the value, then keep it out of git: External Secrets, Sealed Secrets, SOPS, or `kubectl create secret` from your secret manager.
+
+### infra/k8s-privileged
+
+**Kubernetes workload can take over its node** · default severity: high · confidence: high · CWE-250
+
+A privileged container, a host namespace or the host's own files give whoever breaks into this app the whole machine, and with it every other pod on it.
+
+**Fix:** Remove `privileged`, `hostNetwork`, `hostPID`, `hostIPC` and the host path. Set `allowPrivilegeEscalation: false` and `capabilities: { drop: [ALL] }`, then add back only the one capability the app needs.
+
+### infra/k8s-public-database
+
+**Database service reachable from outside the cluster** · default severity: high · confidence: high · CWE-284
+
+A LoadBalancer or NodePort service on a database port puts the database on the network, where scanners find it within hours.
+
+**Fix:** Use `type: ClusterIP`. For your own access use `kubectl port-forward` or a VPN.
+
+### infra/k8s-runs-as-root
+
+**Kubernetes workload may run as root** · default severity: low · confidence: medium · CWE-250
+
+Nothing here stops the container from running as root, so a bug in the app is a bug with root rights inside the container.
+
+**Fix:** Set `securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false }` on the pod or container.
+
+### infra/nginx-alias-traversal
+
+**nginx alias lets visitors leave the folder** · default severity: high · confidence: high · CWE-22
+
+`location /files` without a closing slash together with `alias /srv/files/` turns `/files../` into the parent folder, so its files can be downloaded.
+
+**Fix:** End both with a slash: `location /files/ { alias /srv/files/; }`.
+
+### infra/nginx-autoindex
+
+**nginx lists folder contents** · default severity: low · confidence: high · CWE-548
+
+Visitors can browse every file, including the ones nobody was meant to find.
+
+**Fix:** Remove `autoindex on;`.
+
+### infra/nginx-caches-private-pages
+
+**nginx cache can serve one user's page to another** · default severity: high · confidence: high · CWE-524
+
+The proxy is told to ignore the app's Cache-Control or Set-Cookie headers, so a page made for one signed-in person is stored and given to the next.
+
+**Fix:** Remove `Cache-Control` and `Set-Cookie` from `proxy_ignore_headers`, and add `proxy_cache_bypass` and `proxy_no_cache` for requests with a session cookie or Authorization header.
+
+### infra/nginx-header-injection
+
+**nginx puts the decoded path into a header** · default severity: medium · confidence: high · CWE-93
+
+`$uri` is decoded, so `%0d%0a` in the address becomes a line break and an attacker can add response headers.
+
+**Fix:** Use `$request_uri` in redirects and headers.
+
+### infra/nginx-old-tls
+
+**nginx accepts old TLS versions** · default severity: medium · confidence: high · CWE-326
+
+SSL 3, TLS 1.0 and TLS 1.1 have known weaknesses and were retired years ago.
+
+**Fix:** Use `ssl_protocols TLSv1.2 TLSv1.3;`.
+
+### infra/tf-assume-role-anyone
+
+**Cloud role that outsiders can take on** · default severity: critical · confidence: high · CWE-284
+
+The trust policy does not say who may use this role, so another account (or any repository on GitHub) can.
+
+**Fix:** Name the exact principal. For GitHub Actions add a condition on `token.actions.githubusercontent.com:sub` with your organisation, repository and branch.
+
+### infra/tf-easy-to-delete
+
+**Database or bucket can be deleted by one bad plan** · default severity: low · confidence: high
+
+A renamed resource or a wrong workspace makes Terraform delete and recreate it, and there is no last snapshot.
+
+**Fix:** Set `deletion_protection = true` and `skip_final_snapshot = false`, and `lifecycle { prevent_destroy = true }` on anything that holds data.
+
+### infra/tf-iam-wildcard
+
+**Cloud role that can do everything** · default severity: high · confidence: high · CWE-269
+
+One stolen key or one bug in the app becomes the whole cloud account.
+
+**Fix:** List the exact actions and the exact resource names the workload uses.
+
+### infra/tf-local-state
+
+**Terraform state kept on one computer** · default severity: medium · confidence: medium · CWE-312
+
+The state holds passwords in plain text and is the only record of what belongs to you. When the file is lost, or two people apply at once, the infrastructure has to be repaired by hand.
+
+**Fix:** Add a remote `backend` with encryption and locking (S3 with `use_lockfile = true`, GCS, Azure Storage or HCP Terraform).
+
+### infra/tf-loose-module
+
+**Terraform module or provider without a version** · default severity: low · confidence: high · CWE-1104
+
+The next `init` can bring different code that runs with your cloud admin rights.
+
+**Fix:** Set `version` on registry modules and providers, add `?ref=<commit>` to git sources, and commit `.terraform.lock.hcl`.
+
+### infra/tf-metadata-v1
+
+**Server answers the old metadata service** · default severity: medium · confidence: high · CWE-918
+
+With version 1 a single SSRF bug in the app hands out the server's cloud credentials. That is how the Capital One breach worked.
+
+**Fix:** Set `http_tokens = "required"` in `metadata_options`.
+
+### infra/tf-no-backups
+
+**Database without automatic backups** · default severity: medium · confidence: high
+
+A bad migration, a wrong delete or an attacker leaves nothing to go back to.
+
+**Fix:** Set a `backup_retention_period` of 7 days or more (or turn on point-in-time recovery), and try a restore once.
+
+### infra/tf-open-port
+
+**Firewall open to the internet on a sensitive port** · default severity: high · confidence: high · CWE-284
+
+SSH, remote desktop and database ports that everyone can reach are attacked around the clock.
+
+**Fix:** Limit the source to your own addresses, a VPN or the app's security group. For shell access use a session manager instead of an open port.
+
+### infra/tf-public-bucket
+
+**Storage bucket open to everyone** · default severity: high · confidence: high · CWE-732
+
+Anyone on the internet can read (or list, or write) what is stored here. Open buckets are found by scanners, not by luck.
+
+**Fix:** Keep the bucket private with all four public access blocks on, and serve files through signed URLs or a CDN with its own identity.
+
+### infra/tf-public-database
+
+**Database with a public address** · default severity: high · confidence: high · CWE-284
+
+The password is then the only thing between the internet and your data.
+
+**Fix:** Set `publicly_accessible = false` (or remove the open network) and connect from inside the VPC.
+
+### infra/tf-public-function
+
+**Cloud function or API anyone can call** · default severity: medium · confidence: high · CWE-306
+
+No login is needed at the gateway. If the code does not check the caller either, the function and its bill are open to everyone.
+
+**Fix:** Use IAM or an authorizer, or make sure the function checks every request itself and has a rate limit.
+
+### infra/tf-queue-no-dead-letter
+
+**Queue without a dead letter queue** · default severity: low · confidence: high
+
+A message that always fails is retried until it expires. It costs money, blocks others in a FIFO queue, and then disappears without a trace.
+
+**Fix:** Add a `redrive_policy` with a second queue and `maxReceiveCount` of about 5, and an alarm on that queue.
+
+### infra/tf-secret-in-code
+
+**Secret written in Terraform** · default severity: high · confidence: high · CWE-798
+
+It is in git, in the plan output and in the state file.
+
+**Fix:** Rotate it. Read it from a secret manager with a data source, or pass it as a `sensitive` variable without a default.
+
+### infra/tf-unencrypted-storage
+
+**Stored data not encrypted** · default severity: medium · confidence: high · CWE-311
+
+A copied snapshot or disk can be read as it is. On most databases encryption can only be chosen when they are created, so later means a migration.
+
+**Fix:** Set `storage_encrypted = true` (or `encrypted = true`), with your own KMS key if you need to control access to it.
+
+### infra/tf-weak-tls
+
+**Traffic allowed without TLS, or with an old version of it** · default severity: medium · confidence: high · CWE-319
+
+What passes through here can be read or changed on the way.
+
+**Fix:** Serve HTTPS only with TLS 1.2 or newer, and make the plain HTTP listener a redirect.
+
+## Production readiness
+
+### production/auth-bypass-switch
+
+**Setting that turns a security check off** · default severity: medium · confidence: high · CWE-489
+
+One wrong variable in production opens the app, and nothing on screen shows it.
+
+**Fix:** Remove the switch, or make it impossible in production: `if (process.env.NODE_ENV !== 'production' && ...)`, and stop at start-up when it is set there.
+
+### production/body-no-limit
+
+**Request body read without a size limit** · default severity: medium · confidence: high · CWE-770
+
+One request with a body of a few gigabytes fills the memory and stops the server.
+
+**Fix:** Count the bytes and stop with 413 above your limit, or use a parser with a `limit` of about 1 MB.
+
+### production/call-in-transaction
+
+**Outside call while a database transaction is open** · default severity: low · confidence: high · CWE-667
+
+Rows stay locked and a connection stays taken for as long as the other service needs. The call also cannot be undone when the transaction is rolled back.
+
+**Fix:** Do the outside call before or after the transaction. When both must happen, save a job in the same transaction and let a worker make the call (the outbox pattern).
+
+### production/call-no-timeout
+
+**Call to another service without a timeout** · default severity: low · confidence: medium · CWE-400
+
+When that service hangs, every request here that needs it hangs too, until the server has no free connections and is down as well.
+
+**Fix:** Set a limit on every outgoing call: `fetch(url, { signal: AbortSignal.timeout(10_000) })`, `axios.create({ timeout: 10_000 })`, `requests.get(url, timeout=10)`.
+
+### production/client-per-request
+
+**New database connection pool for every request** · default severity: medium · confidence: high · CWE-400
+
+Every request opens its own connections. A little traffic is enough to reach the database's limit, and then nothing works.
+
+**Fix:** Create the client once outside the handler and reuse it. On serverless also use a pooler (PgBouncer, Supavisor, Neon pooling, Prisma Accelerate).
+
+### production/clock-tolerance-wide
+
+**Expired tokens accepted for a long time** · default severity: low · confidence: high · CWE-613
+
+The tolerance is there for clocks that differ by seconds. This much keeps stolen tokens alive after they expired.
+
+**Fix:** Use 30 to 60 seconds, and keep the server's clock in sync with NTP.
+
+### production/cron-endpoint-open
+
+**Scheduled job anyone can start** · default severity: medium · confidence: high · CWE-306
+
+The address of a cron route is easy to guess. Anyone can run the job as often as they like: mails, charges, AI calls.
+
+**Fix:** Compare the `Authorization` header with `Bearer ${process.env.CRON_SECRET}` and answer 401 otherwise. Make the job skip when another run is still going.
+
+### production/effect-no-cleanup
+
+**Timer or connection left open by a component** · default severity: low · confidence: high · CWE-772
+
+Each time the component appears it starts another one, so the page gets slower and sends more and more requests.
+
+**Fix:** Return a function from the effect that calls `clearInterval`, `close()` or `removeEventListener`.
+
+### production/event-loop-blocked
+
+**Slow work that stops the whole server** · default severity: low · confidence: high · CWE-400
+
+This call blocks the one thread that serves everybody. While it runs, no other request gets an answer.
+
+**Fix:** Use the async version (`bcrypt.hash`, `scrypt`, `execFile`), or in Python `await asyncio.sleep`, httpx, or a plain `def` route.
+
+### production/fast-polling
+
+**Page asks the server for news every moment** · default severity: low · confidence: high · CWE-400
+
+Every open tab sends a request every second or two, also in the background. A thousand visitors are half a million requests an hour, and you pay for each.
+
+**Fix:** Poll every 15 to 30 seconds and stop while the tab is hidden, or use Server-Sent Events or a WebSocket.
+
+### production/grpc-no-tls
+
+**gRPC without encryption** · default severity: medium · confidence: medium · CWE-319
+
+Calls and their tokens travel readable, and nobody checks that the other side is who it says it is.
+
+**Fix:** Use TLS credentials, or mutual TLS between your own services.
+
+### production/internals-exposed
+
+**Internal monitoring pages open to everyone** · default severity: high · confidence: high · CWE-497
+
+These pages show memory, settings, environment values and routes, sometimes a full memory dump with passwords in it.
+
+**Fix:** Expose only `health`, and serve the rest on an internal port or behind a login.
+
+### production/jwt-algorithm-not-pinned
+
+**Token check accepts any algorithm** · default severity: low · confidence: medium · CWE-347
+
+The token itself then says how it wants to be checked. With older libraries or a public key that has been enough to forge one.
+
+**Fix:** Name the algorithm you use: `jwt.verify(token, key, { algorithms: ['HS256'] })`.
+
+### production/limiter-in-memory
+
+**Rate limit counted in the memory of one server** · default severity: medium · confidence: medium · CWE-799
+
+This app runs on several short-lived instances. Each has its own counter that starts at zero, so the real limit is many times higher, or there is none.
+
+**Fix:** Count in a shared place: Upstash or Redis with `@upstash/ratelimit` or `rate-limit-redis`, a table in your database, or the rate limit of your host or CDN.
+
+### production/lock-no-expiry
+
+**Lock that is never released after a crash** · default severity: medium · confidence: high · CWE-667
+
+If the process dies while it holds the lock, nobody can take it again and the job stops until someone deletes the key by hand.
+
+**Fix:** Set the expiry in the same command: `SET key token NX PX 30000`.
+
+### production/lock-released-by-anyone
+
+**Lock deleted without checking who holds it** · default severity: low · confidence: high · CWE-667
+
+When the job takes longer than the lock lasts, it deletes the lock of the next job, and two run at once.
+
+**Fix:** Store a random token in the lock and delete it only when the token still matches, in one Lua script, or use a library such as Redlock.
+
+### production/lost-update
+
+**Two requests at once can spend the same balance** · default severity: medium · confidence: medium · CWE-362
+
+The value is read, changed in code and written back. Two requests that read it at the same moment both succeed, and one change disappears. Attackers send twenty at once on purpose.
+
+**Fix:** Let the database do the arithmetic and the check in one statement: `UPDATE ... SET balance = balance - $1 WHERE id = $2 AND balance >= $1`, then look at the number of changed rows. In Prisma: `updateMany({ where: { id, balance: { gte: amount } }, data: { balance: { decrement: amount } } })`. Or lock the row with `SELECT ... FOR UPDATE` in a transaction.
+
+### production/many-database-clients
+
+**Database client created in several files** · default severity: low · confidence: medium · CWE-400
+
+Each one opens its own pool of connections, so the database reaches its limit several times earlier.
+
+**Fix:** Create the client in one file and import it everywhere (in Next.js keep it on `globalThis` during development).
+
+### production/memory-grows
+
+**In-memory store that only grows** · default severity: low · confidence: medium · CWE-401
+
+Entries are added per request or per visitor and never removed. The server slows down, then crashes, and anyone can speed that up with random keys.
+
+**Fix:** Remove entries after a time and set a maximum size (`lru-cache` with `max` and `ttl`), or keep them in Redis with an expiry.
+
+### production/needs-a-running-server
+
+**Needs a server that keeps running, but is hosted serverless** · default severity: medium · confidence: medium
+
+A serverless function is stopped after it answers. Timers, workers and WebSocket servers started inside it stop with it, so the job silently does not run.
+
+**Fix:** Use the scheduler of your host (Vercel Cron, Netlify Scheduled Functions, pg_cron), a queue service (Inngest, Trigger.dev, QStash), a realtime service, or host this part on a normal server.
+
+### production/no-graceful-shutdown
+
+**Server stops in the middle of requests** · default severity: low · confidence: medium
+
+On each deploy or scale-down the host sends SIGTERM. Nothing listens for it, so open requests, payments and jobs are cut off.
+
+**Fix:** On SIGTERM stop taking new requests, finish the open ones, close the database, then exit: `process.on('SIGTERM', () => server.close(...))`.
+
+### production/no-health-endpoint
+
+**No health check** · default severity: low · confidence: medium
+
+The host cannot tell whether the app works, so it keeps sending visitors to a server that is up but broken, and a bad deploy replaces a good one.
+
+**Fix:** Add `GET /health` that answers 200 when the app can serve (and says nothing about versions or settings), and enter it at your host or as `HEALTHCHECK`.
+
+### production/oauth-no-pkce
+
+**OAuth in the browser or app without PKCE** · default severity: medium · confidence: high · CWE-287
+
+A public client cannot keep a secret, so whoever catches the code can trade it for the user's token.
+
+**Fix:** Send `code_challenge` with `code_challenge_method=S256`, and the verifier when you trade the code.
+
+### production/oauth-no-state
+
+**OAuth sign-in without a state value** · default severity: high · confidence: high · CWE-352
+
+Without it an attacker can finish a login they started in someone else's browser, and link their own account to the victim's.
+
+**Fix:** Make a random `state`, keep it in an HttpOnly cookie, compare it in the callback, and use PKCE. A library such as Auth.js, Arctic or openid-client does this for you.
+
+### production/payment-no-idempotency-key
+
+**Payment created without an idempotency key** · default severity: low · confidence: medium · CWE-837
+
+A double click, a client retry or a lost answer can create the payment twice.
+
+**Fix:** Pass a key made from your own order id: `stripe.paymentIntents.create(params, { idempotencyKey: order.id })`.
+
+### production/private-page-cached
+
+**Personal answer marked as cacheable for everyone** · default severity: high · confidence: medium · CWE-524
+
+The answer depends on who is signed in, but the header (or the cache) lets a CDN keep it and hand it to the next visitor.
+
+**Fix:** Send `Cache-Control: private, no-store` on anything that depends on the user. Put the user id in the key of a server-side cache.
+
+### production/proxy-trusted-blindly
+
+**Visitor can choose their own IP address** · default severity: medium · confidence: medium · CWE-348
+
+Trusting every proxy means the first address in X-Forwarded-For counts, and the visitor writes that one. Rate limits and IP blocks no longer work.
+
+**Fix:** Set the number of proxies you really have (`app.set('trust proxy', 1)`) or their addresses.
+
+### production/query-in-loop
+
+**Database query inside a loop (N+1)** · default severity: low · confidence: medium · CWE-1073
+
+A list of 200 items makes 200 round trips to the database. It is the most common reason an app becomes slow as it grows.
+
+**Fix:** Load everything in one query with `include`, a join, `WHERE id IN (...)`, or in Django `select_related` and `prefetch_related`.
+
+### production/queue-failures-unseen
+
+**Failed background jobs go unnoticed** · default severity: low · confidence: medium · CWE-778
+
+Nothing listens for jobs that failed, so a broken job is found by a customer.
+
+**Fix:** Add `worker.on('failed', ...)` that reports the error, and set `attempts` with an exponential `backoff`.
+
+### production/queue-poison-loop
+
+**Failed message goes back in the queue for ever** · default severity: medium · confidence: high · CWE-835
+
+A message that can never succeed is delivered again at once, thousands of times a minute, and blocks the ones behind it.
+
+**Fix:** Count the tries and send the message to a dead letter queue after about five (`nack(msg, false, false)` with a `deadLetterExchange`), and alert on that queue.
+
+### production/retry-charges-twice
+
+**Payment retried without an idempotency key** · default severity: high · confidence: high · CWE-837
+
+When the answer is lost on the way, the charge has already happened. The retry charges the customer again.
+
+**Fix:** Make one key per order, outside the loop, and send it with each try (`{ idempotencyKey }` in Stripe).
+
+### production/retry-forever
+
+**Retry loop with no end and no pause** · default severity: medium · confidence: high · CWE-835
+
+When the call keeps failing, this loop runs at full speed for ever and takes the server with it.
+
+**Fix:** Count the tries, wait longer after each one, and give up with an error.
+
+### production/retry-no-backoff
+
+**Retry without a pause** · default severity: low · confidence: high · CWE-400
+
+All tries are used up in a few milliseconds, while the other service is still down, and the extra traffic keeps it down.
+
+**Fix:** Wait longer after each try and add some chance: `await sleep(Math.random() * 2 ** attempt * 200)`. Stop after about five tries, and do not retry 4xx answers other than 429.
+
+### production/schema-auto-sync
+
+**App changes the database schema by itself** · default severity: medium · confidence: high
+
+A renamed field is a dropped column to this setting: the data in it is gone at the next start, without a question.
+
+**Fix:** Turn it off outside development and use migrations that you review and can undo.
+
+### production/schema-push-on-deploy
+
+**Deploy pushes the schema instead of running migrations** · default severity: medium · confidence: high
+
+There is no history, no review and no way back, and a rename can drop a column with everything in it.
+
+**Fix:** Run `prisma migrate deploy` or `drizzle-kit migrate` in the deploy step, and keep `push` for local work.
+
+### production/server-no-timeout
+
+**Web server without timeouts** · default severity: low · confidence: high · CWE-400
+
+Clients that send one byte a minute keep connections open for ever. A few hundred of them take the server down.
+
+**Fix:** Go: use `http.Server` with `ReadHeaderTimeout`, `ReadTimeout`, `WriteTimeout` and `IdleTimeout`. Node: keep the default `requestTimeout` and `headersTimeout`.
+
+### production/session-in-memory
+
+**Login sessions kept in server memory** · default severity: medium · confidence: high · CWE-401
+
+Without a `store`, express-session uses one that leaks memory and is not meant for production. Every deploy logs everyone out, and with two servers people are logged out at random.
+
+**Fix:** Set `store` to Redis or your database (`connect-redis`, `connect-pg-simple`).
+
+### production/shared-request-state
+
+**One user's data kept in a variable all users share** · default severity: high · confidence: high · CWE-488
+
+A variable outside the handler lives as long as the server. While one request waits, another overwrites it, so a user can be treated as someone else.
+
+**Fix:** Keep it in the handler and pass it on, put it on the request object, or use AsyncLocalStorage (Python: contextvars).
+
+### production/sms-no-rate-limit
+
+**Text messages without a limit** · default severity: medium · confidence: high · CWE-799
+
+Fraudsters use such endpoints to send thousands of messages to expensive numbers they earn from. You pay the bill.
+
+**Fix:** Limit by phone number, by address and per day in total, allow only the countries you serve, and turn on your provider's fraud guard.
+
+### production/stream-no-cleanup
+
+**Live stream that keeps running after the visitor left** · default severity: medium · confidence: high · CWE-772
+
+The timer or subscription is never stopped, so every page reload adds one more, for ever.
+
+**Fix:** Stop it when the connection closes: `req.on('close', ...)`, `request.signal.addEventListener('abort', ...)`, or `cancel()` of the ReadableStream.
+
+### production/unbounded-fan-out
+
+**As many outside calls at once as there are items** · default severity: low · confidence: medium · CWE-770
+
+`Promise.all` over a list starts every call together. A long list hits the rate limit of the other service, or your own memory and bill.
+
+**Fix:** Limit how many run at once (`p-limit`, batches of 10), or put the items in a queue.
+
+### production/unbounded-query
+
+**Request loads a whole table** · default severity: low · confidence: medium · CWE-770
+
+Fine with ten rows. With a hundred thousand it is slow, expensive and can stop the server.
+
+**Fix:** Add a limit and a cursor (`take: 50`, `LIMIT 50`), and select only the columns you show.
+
+### production/webhook-no-replay-window
+
+**Signed webhook accepted however old it is** · default severity: medium · confidence: high · CWE-294
+
+The signature is checked but not the age of the message, so a copied request can be sent again for ever.
+
+**Fix:** Refuse messages whose signed timestamp is more than 5 minutes away from the server's clock.
+
+### production/webhook-replay
+
+**Webhook handled again when it is sent again** · default severity: medium · confidence: medium · CWE-294
+
+Payment providers send the same event more than once by design. Here each delivery adds credits, creates a record or sends mail again.
+
+**Fix:** Save the event id in a table with a unique index before doing the work, in the same transaction, and answer 200 when it is already there.
+
+### production/websocket-no-auth
+
+**WebSocket server that lets anyone connect** · default severity: medium · confidence: medium · CWE-306
+
+The login check of your pages does not cover sockets. Anyone who knows the address can connect, listen and send.
+
+**Fix:** Check the session or a short-lived token during the upgrade (`handleUpgrade`, `io.use`), close with 4401 when it is missing, and check rights again on every message.
+
+### production/websocket-no-origin-check
+
+**WebSocket trusts the cookie but not the origin** · default severity: medium · confidence: high · CWE-1385
+
+Browsers send cookies with a socket opened by any website, so another site can open one as your user.
+
+**Fix:** Compare the `Origin` header with your own address during the upgrade, or use a token that the page has to send.
+
+### production/websocket-no-size-limit
+
+**WebSocket messages up to 100 MB accepted** · default severity: low · confidence: high · CWE-770
+
+That is the default of `ws`. A few clients sending the largest message fill the memory.
+
+**Fix:** Set `maxPayload` (64 KB is enough for most apps) and limit messages per second.
+
+### production/work-after-response
+
+**Work started but not awaited in a serverless route** · default severity: low · confidence: medium
+
+The function may be frozen the moment it answers. The mail, log or update is then sent sometimes, which is harder to notice than never.
+
+**Fix:** Await it, or hand it over with `after()` (Next.js), `waitUntil()` (Vercel, Cloudflare) or a queue.
+
+### production/writes-not-atomic
+
+**Related writes without a transaction** · default severity: low · confidence: medium · CWE-662
+
+If the second write fails, the first one stays: an order without its payment, credits taken for nothing.
+
+**Fix:** Put the writes in one transaction (`prisma.$transaction`, `BEGIN ... COMMIT`, or one database function on Supabase).
 
 ## Repository hygiene
 

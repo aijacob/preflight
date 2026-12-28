@@ -15,6 +15,7 @@ export const CATEGORIES = {
   ci: 'CI/CD',
   workspace: 'Agent & editor files',
   infra: 'Infrastructure',
+  production: 'Production readiness',
   git: 'Repository hygiene',
   ready: 'Ship readiness',
   live: 'Live site',

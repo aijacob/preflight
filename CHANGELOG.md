@@ -8,7 +8,11 @@ Added
 - `deps/fresh-release`: a locked version published in the last three days. Known flaws on CISA's Known Exploited Vulnerabilities list are marked and listed first.
 - 18 more secret providers, 78 in all.
 - `--fix` deletes invisible characters from the files AI agents read, and adds a cooldown to Dependabot.
-- 282 rules in total. Checked on about 38 public repositories.
+- **Production readiness.** A new `production/*` area and 32 more `infra/*` rules for what happens after launch: many users at once, retries, restarts, a dead service, a bad deploy. Among them balances that two requests can spend twice, webhooks and payments handled twice, one user's page served to another, WebSockets and cron routes open to anyone, OAuth without `state`, calls without timeouts, and rate limits that count in the memory of one server.
+- **Deployment files read as a structure.** Kubernetes, Helm, Terraform, Compose and nginx: privileged pods, cluster admin, secrets in git, public buckets and databases, open ports, wildcard IAM, roles any GitHub repository can take on, missing backups, local state, alias traversal.
+- **`preflight production`**: the 111 production topics, each with one answer for your project: to fix, in place, checked, only you know, or not needed now and why. `--format md|json`, `--fail-on`, and `answers` in the config for what the code cannot show. A `--fort-knox` report includes it.
+- Foreign keys without an index (Prisma and SQL migrations together), and deploys that skip the project's own tests.
+- 371 rules in total. Checked on about 38 public repositories.
 - `references/secure-coding.md`: a write-time secure-coding companion to the audit. Covers input-into-sink (SQLi, XSS, SSRF, SSTI, deserialization, path traversal, uploads), auth and sessions, authorization (IDOR/BOLA, BFLA, mass assignment), CSRF and CORS, secrets and supply chain, transport and infra, mobile and game clients, and AI-app input/output handling, each cross-linked to the matching `fix-playbooks.md` recipe and `framework-defaults.md` note. Reached from a new row in the skill's mode table for writing new code or reviewing a diff before merge.
 
 ## 1.3.0 (2026-12-21)

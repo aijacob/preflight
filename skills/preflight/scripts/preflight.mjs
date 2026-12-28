@@ -25,6 +25,7 @@ USAGE
   preflight explain <rule-id>           Explain one rule and how to fix it
   preflight init [--ci] [--review] [--hook]   Config file, GitHub Action, AI pull request review workflow, pre-commit hook
   preflight demo                        Scan a deliberately broken sample app
+  preflight production [path]           The 111 production topics: what is in place, what to fix, what only you know
   preflight threat-model [path] [-o THREAT-MODEL.md]   Draft a threat model: principals, assets, every entry point
   preflight review plan [path]          Split the code into review units for AI reviewers (riskiest first)
   preflight review merge [path]         Combine reviewer findings and second checks into REVIEW.md + SARIF
@@ -454,6 +455,23 @@ async function cmdThreatModel(opts) {
   return 0;
 }
 
+async function cmdProduction(opts) {
+  const path = projectPath(opts, 1);
+  if (opts.format && !['pretty', 'json', 'md', 'markdown'].includes(opts.format)) throw usage('preflight production prints pretty, json or md');
+  const { prettyTopics, markdownTopics } = await import('./lib/report/topics.mjs');
+  const result = await runScan(path, { ...opts, topics: true, staged: false, diff: undefined, deps: false, history: false, verifyDeps: false, fortKnox: false });
+  const color = !!process.stdout.isTTY && !opts.noColor && !process.env.NO_COLOR && !opts.output;
+  const text = opts.format === 'json' ? JSON.stringify({ project: result.projectName, version: VERSION, summary: result.topicSummary, topics: result.topics }, null, 2) + '\n'
+    : opts.format ? markdownTopics(result.topics, { heading: `# Production topics: ${result.projectName}` })
+      : prettyTopics(result.topics, result.projectName, { color, all: opts.all });
+  if (opts.output) {
+    writeReport(opts.output, text);
+    if (!opts.quiet) process.stderr.write(`preflight: wrote the production topics to ${opts.output}\n`);
+  } else process.stdout.write(text);
+  if (!opts.failOn || opts.failOn === 'none') return 0;
+  return result.topics.some((t) => t.status === 'problem' && SEVERITIES.indexOf(t.severity) <= SEVERITIES.indexOf(opts.failOn)) ? 1 : 0;
+}
+
 async function cmdReview(opts) {
   const sub = opts.positional[1];
   if (!['plan', 'merge', 'status'].includes(sub)) throw usage('Usage: preflight review plan|merge|status [path]');
@@ -532,6 +550,7 @@ async function main() {
     if (cmd === 'explain') return cmdExplain(opts);
     if (cmd === 'init') return cmdInit(opts);
     if (cmd === 'demo') return await cmdDemo(opts);
+    if (cmd === 'production') return await cmdProduction(opts);
     if (cmd === 'threat-model') return await cmdThreatModel(opts);
     if (cmd === 'review') return await cmdReview(opts);
     if (cmd === 'scan') opts.positional.shift();
