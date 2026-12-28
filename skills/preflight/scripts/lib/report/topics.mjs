@@ -44,7 +44,7 @@ export function prettyTopics(rows, name, { color = true, all = false } = {}) {
   return out.join('\n');
 }
 
-const esc = (s) => String(s ?? '').replace(/\|/g, '\\|').replace(/\s+/g, ' ');
+const esc = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\s+/g, ' ');
 
 export function markdownTopics(rows, { heading = '## Production topics' } = {}) {
   const out = [heading, '', topicLine(rows), '', '| # | Topic | Status | What was found, or what to ask |', '|---|---|---|---|'];
