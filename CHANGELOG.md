@@ -3,6 +3,7 @@
 ## Unreleased
 
 Added
+- The license is now Apache 2.0 instead of MIT, with a NOTICE file that credits Athul Iyju Jacob. Versions already released stay under MIT.
 - **Workflow audit.** GitHub Actions files are now parsed instead of matched line by line, so conditions, triggers, permissions and steps are judged together: 20 new `ci/*` rules, among them actions whose tags were hijacked before, cache poisoning into release jobs, untrusted writes to `GITHUB_ENV`, tokens in artifacts, bot checks anyone can pass, and AI agents in workflows that take orders from strangers.
 - **Agent and editor files.** A new `workspace/*` area with 19 rules for what runs when someone opens the folder: Shai-Hulud worm files, hooks, editor tasks, dev containers, redirected agent traffic, prompts switched off, MCP servers with attack tools or open to the network, invisible text, hidden comments, links to settings files, and install scripts that download code.
 - `deps/fresh-release`: a locked version published in the last three days. Known flaws on CISA's Known Exploited Vulnerabilities list are marked and listed first.
