@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,10 +16,13 @@ for (const [name, text] of Object.entries(long)) {
   test(`${name} is checked quickly`, () => {
     const dir = mkdtempSync(join(tmpdir(), 'preflight-slow-'));
     try {
-      for (const file of ['a.js', 'a.py', 'a.rb', 'a.yml', 'Dockerfile', 'pyproject.toml']) writeFileSync(join(dir, file), text);
+      mkdirSync(join(dir, 'migrations'));
+      for (const file of ['a.js', 'a.py', 'a.rb', 'a.yml', 'Dockerfile', 'pyproject.toml', 'main.tf', 'nginx.conf', 'schema.prisma', 'migrations/1.sql', 'compose.yml', 'application.properties']) writeFileSync(join(dir, file), text);
       const r = spawnSync(process.execPath, [cli, '.'], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
       assert.equal(r.error, undefined, `stopped after 30 seconds: ${name}`);
       assert.equal(r.signal, null);
+      const topics = spawnSync(process.execPath, [cli, 'production', '.'], { cwd: dir, encoding: 'utf8', timeout: 30_000 });
+      assert.equal(topics.error, undefined, `production stopped after 30 seconds: ${name}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

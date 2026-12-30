@@ -22,9 +22,11 @@ import { checkReady } from './rules/ready.mjs';
 import { checkHardening } from './rules/hardening.mjs';
 import { checkTrust } from './rules/trust.mjs';
 import { checkPipeline } from './rules/pipeline.mjs';
+import { checkProduction } from './rules/production.mjs';
 import { loadConfig, applySuppressions, loadBaseline } from './suppress.mjs';
 import { score } from './score.mjs';
 import { buildChecklist, checklistSummary, compare, loadPrevious } from './checklist.mjs';
+import { buildTopics, topicSummary } from './topics.mjs';
 import { SEVERITY_RANK, sha } from './util.mjs';
 
 export const VERSION = '1.3.0';
@@ -47,6 +49,7 @@ const CHECKERS = [
   ['outliers', checkOutliers],
   ['trust', checkTrust],
   ['pipeline', checkPipeline],
+  ['production', checkProduction],
 ];
 
 export async function runScan(rootArg, options = {}) {
@@ -206,6 +209,8 @@ export async function runScan(rootArg, options = {}) {
     comparison = compare(prev, active, [...suppressed, ...baselined]);
   }
   const checklist = buildChecklist(ctx, active, options, comparison);
+  // The whole project is read once more for these, so only when asked for.
+  const topics = (options.topics || options.fortKnox) && !targets ? buildTopics(ctx, active, config.answers) : null;
   return {
     tool: 'preflight',
     version: VERSION,
@@ -221,6 +226,8 @@ export async function runScan(rootArg, options = {}) {
     findings: shown,
     checklist,
     checklistSummary: checklistSummary(checklist),
+    topics,
+    topicSummary: topics && topicSummary(topics),
     compare: comparison,
     hiddenBelowMinSeverity: active.length - shown.length,
     suppressed,

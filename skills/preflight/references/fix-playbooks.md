@@ -17,6 +17,7 @@ Recipes for every preflight rule family. Adapt names and imports to the project;
 11. Dependencies
 12. Docker, compose and CI
 13. Validation, login hardening, CSRF, reset links, uploads and logging
+14. Production readiness: balances, silent failures, webhooks, timeouts, retries, locks, WebSockets, caches, shutdown, migrations, Terraform, Kubernetes
 
 ---
 
@@ -503,3 +504,146 @@ Errors in production return a generic message and a request id; the stack trace 
 ### Unused packages (`deps/unused-dependency`)
 
 Remove with `npm uninstall <name>`, then build and run the tests. If the build needs it but the app does not, move it to devDependencies. If it really is used (loaded by name from config or at runtime), accept that one finding by adding its fingerprint from the JSON report to `ignoreFindings` in `.preflightrc.json`.
+
+## 14. Production readiness
+
+### Spend a balance, seat or coupon once (`production/lost-update`)
+
+Let the database check and change in one statement, then look at how many rows changed.
+
+```sql
+UPDATE wallets SET balance = balance - $1 WHERE user_id = $2 AND balance >= $1;  -- 0 rows changed: refuse
+```
+
+```ts
+const { count } = await prisma.wallet.updateMany({ where: { userId, balance: { gte: amount } }, data: { balance: { decrement: amount } } });
+if (count === 0) return Response.json({ error: 'Not enough credits' }, { status: 409 });
+```
+
+Supabase: put the statement in a database function and call it with `rpc`. Django: `Wallet.objects.filter(pk=pk, balance__gte=n).update(balance=F('balance') - n)`. Add `CHECK (balance >= 0)` as a safety net.
+
+### Keep balances and plans out of the browser (`production/browser-sets-balance`)
+
+Move the change to the server (webhook, Edge Function, or a database function that checks the payment), then stop users from writing the columns:
+
+```sql
+revoke update on public.profiles from authenticated;
+grant update (full_name, avatar_url) on public.profiles to authenticated;  -- only what people may edit
+```
+
+`revoke update (credits)` alone does nothing while the whole table is granted. Test it: signed in as a normal user, `supabase.from('profiles').update({ credits: 999 })` must return an error.
+
+### Writes that fail in silence (`production/write-never-runs`, `production/write-error-ignored`)
+
+```ts
+const { error } = await supabase.from('orders').insert(order);
+if (error) throw error; // supabase-js returns errors, it never throws
+```
+
+A Prisma or Supabase call without `await` sends nothing at all. After adding it, check that the row really arrives: the code may have relied on it not running.
+
+### Express 4 and async routes (`production/async-route-crash`)
+
+`npm i express@5` passes a failed await to the error handler. To stay on 4: `import 'express-async-errors'` right after express. Test: make one route throw, and check that the next request to another route is still answered.
+
+### Migrations (`database/migration-*`)
+
+- **Required column**: `ADD COLUMN country text NOT NULL DEFAULT 'AE'`. A constant default does not rewrite the table (`gen_random_uuid()` does).
+- **Rename**: add the new column, write both, copy the old rows, read the new one, drop the old one in a later release.
+- **Foreign key or check on a live table**: `ADD CONSTRAINT ... NOT VALID`, and `VALIDATE CONSTRAINT` in the next migration.
+- **First line of any migration on a busy table**: `SET lock_timeout = '3s';`, so it gives up instead of making everyone wait.
+- Never edit a migration that has already run. Write a new one.
+
+### Handle a webhook once (`production/webhook-replay`)
+
+```ts
+const event = stripe.webhooks.constructEvent(body, sig, secret);
+try {
+  await prisma.$transaction(async (tx) => {
+    await tx.webhookEvent.create({ data: { id: event.id } }); // id is the primary key
+    await tx.user.update({ where: { id: userId }, data: { credits: { increment: 100 } } });
+  });
+} catch (e) {
+  if (e.code === 'P2002') return new Response('already handled'); // 200, so it is not sent again
+  throw e;
+}
+```
+
+### Call another service (`production/call-no-timeout`, `production/retry-*`)
+
+```ts
+async function call(url: string, init: RequestInit = {}, tries = 4) {
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(10_000) }).catch((e) => e as Error);
+    const again = res instanceof Error || res.status === 429 || res.status >= 500;
+    if (!again) return res;
+    if (attempt + 1 >= tries) throw new Error(`${new URL(url).host} is not answering`);
+    await new Promise((r) => setTimeout(r, Math.random() * 2 ** attempt * 500));
+  }
+}
+```
+
+Retry only what is safe to do twice: reads, or writes that carry an idempotency key made from your own order id. Payment providers' own libraries retry for you.
+
+### Rate limit that counts for all instances (`production/limiter-in-memory`)
+
+Upstash: `new Ratelimit({ redis: Redis.fromEnv(), limiter: Ratelimit.slidingWindow(10, '1 m') })`. Without Redis, one table with the key, a counter and the window start, changed by one `INSERT ... ON CONFLICT DO UPDATE ... RETURNING`.
+
+### Scheduled jobs (`production/cron-endpoint-open`, `infra/k8s-cronjob-overlap`)
+
+```ts
+if (req.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return new Response(null, { status: 401 });
+const got = await redis.set('lock:billing', token, { nx: true, px: 300_000 });
+if (!got) return new Response('already running');
+```
+
+Release the lock only when its value is still your `token` (one Lua script). Make the job safe to run twice anyway.
+
+### WebSockets (`production/websocket-*`)
+
+```ts
+const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+server.on('upgrade', async (req, socket, head) => {
+  const user = req.headers.origin === process.env.APP_URL && (await userFromCookie(req.headers.cookie));
+  if (!user) return socket.destroy();
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, user));
+});
+```
+
+Check rights again on each message: a login can end while the socket stays open.
+
+### Personal pages and caches (`production/private-page-cached`)
+
+`Cache-Control: private, no-store` on everything that depends on the user. In a server-side cache the user or team id is part of the key. After deploying, purge the CDN: it may still hold pages of others.
+
+### Stop and start cleanly (`production/no-graceful-shutdown`, `production/no-health-endpoint`)
+
+```ts
+app.get('/health', (_req, res) => res.sendStatus(200)); // no versions, no settings
+const server = app.listen(port);
+process.on('SIGTERM', () => server.close(async () => { await prisma.$disconnect(); process.exit(0); }));
+```
+
+Dockerfile: `CMD ["node", "server.js"]`, so the signal reaches the app.
+
+### Database schema on deploy (`production/schema-push-on-deploy`, `production/schema-auto-sync`)
+
+Replace `prisma db push` in build and start scripts with `prisma migrate deploy`. For a database that was only ever pushed to, make a baseline first (`prisma migrate diff --from-empty --to-schema-datamodel prisma/schema.prisma --script`, in Prisma 7 `--to-schema`, then `prisma migrate resolve --applied`). Remove or rename a column in two deploys: first the code stops using it, then the column goes.
+
+### Indexes (`database/foreign-key-no-index`)
+
+On a live table use `CREATE INDEX CONCURRENTLY`, outside a transaction, so writes are not blocked. In Prisma add `@@index([userId])`, run `migrate dev --create-only` and add `CONCURRENTLY` in the file. It has to be the only statement there: PostgreSQL refuses it next to others.
+
+### Terraform (`infra/tf-*`)
+
+Run `terraform plan` before every apply and read it for `must be replaced`: turning on `storage_encrypted` on a live RDS database replaces it. Copy the snapshot with encryption and restore from that instead. Change security groups from inside the network, so you do not lock yourself out.
+
+### Kubernetes (`infra/k8s-*`)
+
+```yaml
+securityContext: { runAsNonRoot: true, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+resources: { requests: { cpu: 100m, memory: 128Mi }, limits: { memory: 256Mi } }
+readinessProbe: { httpGet: { path: /health, port: 3000 } }
+```
+
+A liveness probe that asks the database restarts every pod when the database is slow. Let it check only the process.

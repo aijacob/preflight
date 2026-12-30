@@ -7,6 +7,7 @@ import { RULES } from '../skills/preflight/scripts/lib/rules/registry.mjs';
 import '../skills/preflight/scripts/lib/scan.mjs';
 import '../skills/preflight/scripts/lib/probe.mjs';
 import { SECRET_PATTERNS } from '../skills/preflight/scripts/lib/rules/secrets.mjs';
+import { TOPICS } from '../skills/preflight/scripts/lib/topics.mjs';
 import { rulesMarkdown } from '../skills/preflight/scripts/preflight.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -26,7 +27,26 @@ const rotation = [
   '',
 ].join('\n');
 
+const fits = (p, id) => new RegExp(`^${p.replace(/\*/g, '.*')}$`).test(id);
+const topics = [
+  '# Production topics',
+  '',
+  'The 111 things a vibe-coded app is rarely told about, and what preflight does about each. `preflight production` shows them for your project. Generated from `lib/topics.mjs`; do not edit by hand.',
+  '',
+  'Rules look for a problem. "Looks for it" means preflight also searches the code and settings for a sign that it is there. What no scanner can see is a question for you. A topic that your project does not need is marked "Not needed now", with the reason.',
+  '',
+  ...[...new Set(TOPICS.map((t) => t.area))].flatMap((area) => [
+    `## ${area}`, '', '| # | Topic | Rules | Looks for it | Question for you | When it can wait |', '|---|---|---|---|---|---|',
+    ...TOPICS.filter((t) => t.area === area).map((t) => {
+      const n = list.filter((r) => (t.rules || []).some((p) => fits(p, r.id))).length;
+      return `| ${t.n} | ${t.title} | ${n ? `${n}: ${t.rules.map((r) => `\`${r}\``).join(', ')}` : ''} | ${t.seen || t.dep || t.file ? 'Yes' : ''} | ${t.ask || ''} | ${t.when ? t.later : ''} |`;
+    }), '',
+  ]),
+].join('\n');
+
 const outputs = {
+  'docs/production-topics.md': topics,
+  'skills/preflight/references/production-topics.md': topics,
   'docs/rules.md': rules,
   'skills/preflight/references/rules.md': rules,
   'skills/preflight/references/secret-rotation.md': rotation,

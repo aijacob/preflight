@@ -25,6 +25,7 @@ USAGE
   preflight explain <rule-id>           Explain one rule and how to fix it
   preflight init [--ci] [--review] [--hook]   Config file, GitHub Action, AI pull request review workflow, pre-commit hook
   preflight demo                        Scan a deliberately broken sample app
+  preflight production [path]           The 111 production topics: what is in place, what to fix, what only you know
   preflight threat-model [path] [-o THREAT-MODEL.md]   Draft a threat model: principals, assets, every entry point
   preflight review plan [path]          Split the code into review units for AI reviewers (riskiest first)
   preflight review merge [path]         Combine reviewer findings and second checks into REVIEW.md + SARIF
@@ -52,6 +53,10 @@ SCAN OPTIONS
   --no-checklist            Hide the 27-point checklist in the terminal output
   --all                     Show every location (default: 5 per rule)
   --no-color, --quiet, --version, --help
+
+PRODUCTION OPTIONS
+  --answer <n>="..."        Save what only you know about a topic in the config file (repeatable)
+  --all                     Every question, and the reason behind each answer
 
 REVIEW OPTIONS
   --unit-size <n>           Files per review unit (default 12)
@@ -130,6 +135,7 @@ function parseArgs(argv) {
       case '--review-dir': opts.reviewDir = val(); break;
       case '--check-from': opts.checkFrom = val(); break;
       case '--force': opts.force = true; break;
+      case '--answer': (opts.answers ||= []).push(val()); break;
       case '--review': opts.reviewCi = true; break;
       default:
         if (a.startsWith('-')) throw usage(`Unknown option ${a}`);
@@ -454,6 +460,40 @@ async function cmdThreatModel(opts) {
   return 0;
 }
 
+/** `--answer 84="Nightly, last restored on 2 December"` goes into the config file, next to what is already there. */
+function saveAnswers(path, opts) {
+  const file = opts.config ? resolve(opts.config) : ['.preflightrc.json', '.preflightrc', 'preflight.config.json'].map((n) => join(resolve(path), n)).find(existsSync) || join(resolve(path), '.preflightrc.json');
+  let cfg = {};
+  if (existsSync(file)) {
+    try { cfg = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw usage(`Could not read ${file}: ${e.message}`); }
+  }
+  for (const a of opts.answers) {
+    const m = a.match(/^\s*(\d{1,3})\s*=\s*([\s\S]*\S)\s*$/);
+    if (!m || Number(m[1]) < 1 || Number(m[1]) > 111) throw usage(`--answer needs a topic number and your answer, such as --answer 84="Restored on 2 December"`);
+    cfg.answers = { ...cfg.answers, [Number(m[1])]: m[2] };
+  }
+  writeFileSync(file, `${JSON.stringify(cfg, null, 2)}\n`);
+  if (!opts.quiet) process.stderr.write(`preflight: saved ${opts.answers.length} answer${opts.answers.length > 1 ? 's' : ''} in ${file}\n`);
+}
+
+async function cmdProduction(opts) {
+  const path = projectPath(opts, 1);
+  if (opts.format && !['pretty', 'json', 'md', 'markdown'].includes(opts.format)) throw usage('preflight production prints pretty, json or md');
+  if (opts.answers) saveAnswers(path, opts);
+  const { prettyTopics, markdownTopics } = await import('./lib/report/topics.mjs');
+  const result = await runScan(path, { ...opts, topics: true, staged: false, diff: undefined, deps: false, history: false, verifyDeps: false, fortKnox: false });
+  const color = !!process.stdout.isTTY && !opts.noColor && !process.env.NO_COLOR && !opts.output;
+  const text = opts.format === 'json' ? JSON.stringify({ project: result.projectName, version: VERSION, summary: result.topicSummary, topics: result.topics }, null, 2) + '\n'
+    : opts.format ? markdownTopics(result.topics, { heading: `# Production topics: ${result.projectName}` })
+      : prettyTopics(result.topics, result.projectName, { color, all: opts.all });
+  if (opts.output) {
+    writeReport(opts.output, text);
+    if (!opts.quiet) process.stderr.write(`preflight: wrote the production topics to ${opts.output}\n`);
+  } else process.stdout.write(text);
+  if (!opts.failOn || opts.failOn === 'none') return 0;
+  return result.topics.some((t) => t.status === 'problem' && SEVERITIES.indexOf(t.severity) <= SEVERITIES.indexOf(opts.failOn)) ? 1 : 0;
+}
+
 async function cmdReview(opts) {
   const sub = opts.positional[1];
   if (!['plan', 'merge', 'status'].includes(sub)) throw usage('Usage: preflight review plan|merge|status [path]');
@@ -532,6 +572,7 @@ async function main() {
     if (cmd === 'explain') return cmdExplain(opts);
     if (cmd === 'init') return cmdInit(opts);
     if (cmd === 'demo') return await cmdDemo(opts);
+    if (cmd === 'production') return await cmdProduction(opts);
     if (cmd === 'threat-model') return await cmdThreatModel(opts);
     if (cmd === 'review') return await cmdReview(opts);
     if (cmd === 'scan') opts.positional.shift();

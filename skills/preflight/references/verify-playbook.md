@@ -103,6 +103,20 @@ No open `ci/*` or `workspace/*` finding at high or critical. Every item in `fort
 **27. Test + report** (report)  
 Step 0 above passed, every runtime test that could run has a result, and the report lists Fixed, Open and Verified.
 
+## Production readiness
+
+Run these against a local or test copy, never against the live app of someone else.
+
+- **Two at once** (`production/lost-update`): give a test user 10 credits and send 20 spends of 10 together: `seq 20 | xargs -P20 -I{} curl -s -o /dev/null -w "%{http_code}\n" -X POST -H "Cookie: $COOKIE" $URL/api/spend | sort | uniq -c`. Exactly one 200, and the balance is 0, not negative.
+- **Webhook twice**: send the same signed event twice (`stripe events resend <event id>`). Both answer 200, the credits are added once.
+- **Dead service**: point the API address at `http://10.255.255.1` (it never answers). The page must show an error within the timeout, and other pages must still load.
+- **Rate limit**: 30 requests in a few seconds give 429, also after a new deploy and from a second instance.
+- **WebSocket**: `npx wscat -c wss://localhost:3000/ws` without a login is refused, and with `-H "Origin: https://evil.test"` too.
+- **Cron route**: `curl -i $URL/api/cron/billing` answers 401 without the secret.
+- **Personal pages**: `curl -sI -H "Cookie: $COOKIE" $URL/account | grep -i cache-control` shows `private` or `no-store`.
+- **Clean stop**: start a slow request, `docker stop` the container, and the request still finishes.
+- **Backup**: restore the latest one into an empty database and count the rows of two tables. Until that has worked once, there is no backup.
+
 ## Recording results
 
 Keep one line per item while you work, and copy it into the report:

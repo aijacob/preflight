@@ -41,6 +41,8 @@ function normalize(cfg) {
     failOn: cfg.failOn == null ? null : validFailOn(cfg.failOn),
     ignoreFindings: new Set(cfg.ignoreFindings || []),
     baseline: cfg.baseline || null,
+    // What only the owner knows, by topic number or name: { "84": "Restored on 2 December" }.
+    answers: cfg.answers && typeof cfg.answers === 'object' && !Array.isArray(cfg.answers) ? cfg.answers : {},
   };
 }
 
