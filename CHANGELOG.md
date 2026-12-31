@@ -14,6 +14,7 @@ Added
 
 Fixed
 - Five patterns that a project could use to keep preflight busy for good: a value of capital letters given to a name like `apiSecret`, many decorators on a Nest method, and long chains of calls in Laravel route files (three patterns). A few dozen characters or links were enough. What they match has not changed.
+- Big files written to be slow no longer stall a scan. A security header, `helmet`, `require` or `include` followed by 300 KB of spaces, or a file full of an invisible line separator, used to take from half a minute to hours. Such files now take a second or less.
 
 ## 1.3.0 (2026-12-21)
 

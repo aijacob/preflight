@@ -22,14 +22,14 @@ const codeFile = (f) => !f.isBuilt && !f.isNonProd && !f.isLockfile && (['js', '
 
 const SVG_EXACT = /(?:[!=]==?\s*["'`]image\/svg\+xml["'`]|["'`]image\/svg\+xml["'`]\s*[!=]==?)/g;
 const PARSED_TYPE = /ParseMediaType|parse_header|contentType\.parse|content-type['"]\)\.parse|\.split\(\s*["'];["']\s*\)\[0\]|mimetypes\.guess_type|file-type|fileTypeFromBuffer|DetectContentType|finfo_file/;
-const REGEX_SANITIZER = /(?:MustCompile|regexp\.Compile|re\.compile|new RegExp|preg_replace|re\.sub|\.gsub|\.replace(?:All)?\s*\(\s*\/)[^\n]{0,60}(?:<\s*\(?\??(?:[a-z]*:)?\)?\s*\(?script|on\[a-z\]|on\\w|\\son[a-z[]|javascript:)/gi;
+const REGEX_SANITIZER = /(?:MustCompile|regexp\.Compile|re\.compile|new RegExp|preg_replace|re\.sub|\.gsub|\.replace(?:All)?\s*\(\s*\/)[^\n]{0,60}(?:<\s{0,20}\(?\??(?:[a-z]{0,20}:)?\)?\s{0,20}\(?script|on\[a-z\]|on\\w|\\son[a-z[]|javascript:)/gi;
 const REAL_SANITIZER = /DOMPurify|sanitize-html|sanitizeHtml\s*\(|isomorphic-dompurify|bleach\.clean|\bnh3\b|HTMLPurifier|bluemonday|html\.NewTokenizer|xss\(\s*|\bxss\b['"]/;
 const LIKE_BUILD = /(?:["'`]%["'`]\s*\+\s*[\w.()[\]]+\s*\+\s*["'`]%["'`]|`%\$\{[^}]+\}%`|f["']%\{[^}]+\}%["']|["']%["']\s*\.\s*\$\w+\s*\.\s*["']%["'])/g;
 const LIKE_ESCAPED = /ESCAPE\s*['"]|escapeLike|escape_like|likeEscape|LikeEscape|\.replace\([^)]*[%_]/i;
-const MAX_PLUS_ONE = /(?:COALESCE\s*\(\s*)?MAX\s*\(\s*[\w.]+\s*\)\s*(?:,\s*\d+\s*\))?\s*\+\s*1\b/gi;
-const REPLY_TO_READ = /(?:\.get|\.Get|AddressList|get_all|getHeader|getAll|headers?\s*\[)\s*\(?\s*["']reply-to["']/gi;
-const XFF_FIRST = /(?:\.split\(\s*["'],\s*["']\s*\)\s*\[\s*0\s*\]|Split\([^)]*["'],["']\)\[0\]|explode\(\s*["'],["']\s*,[^)]*\)\[0\])/g;
-const URL_MESSAGE = /(?:textContent|innerText|innerHTML)\s*=\s*[^;\n]*(?:searchParams|URLSearchParams\([^)]*\)|params|query)\.get\(\s*["'][^"']*(?:err|msg|message|notice|alert|reason)[^"']*["']\s*\)/gi;
+const MAX_PLUS_ONE = /(?:COALESCE\s*\(\s*)?MAX\s*\(\s*[\w.]+\s*\)\s*(?:,\s*\d+\s*\)\s*)?\+\s*1\b/gi;
+const REPLY_TO_READ = /(?:\.get|\.Get|AddressList|get_all|getHeader|getAll|headers?\s*\[)\s*(?:\(\s*)?["']reply-to["']/gi;
+const XFF_FIRST = /(?:\.split\(\s*["'],\s*["']\s*\)\s*\[\s*0\s*\]|Split\([^)]{0,200}["'],["']\)\[0\]|explode\(\s*["'],["']\s*,[^)]{0,200}\)\[0\])/g;
+const URL_MESSAGE = /(?:textContent|innerText|innerHTML)\s*=\s*(?!\s)[^;\n]{0,1000}(?:searchParams|URLSearchParams\([^)]{0,300}\)|params|query)\.get\(\s*["'][^"']{0,200}(?:err|msg|message|notice|alert|reason)[^"']{0,200}["']\s*\)/gi;
 const IDP_ERROR_FORWARD = /error_description[^\n]{0,160}(?:redirect|Redirect|Location|render)|(?:redirect|Redirect|Location)[^\n]{0,160}error_description/g;
 const BOT_URL = /api\.telegram\.org\/(?:file\/)?bot["'`]?\s*(?:\+|\$\{|%s|\{|\.)/g;
 const IDENTITY_TOOL = /["']?(?:name|Name)["']?\s*[:=]\s*["'](?:save|update|set|change|edit)_?(?:contact|customer|user|profile|account)(?:_details|_info)?["']/g;
@@ -83,7 +83,7 @@ export function checkTrust(ctx) {
       for (const m of matches(code, re)) out.push(finding('web/message-from-url', { file: f, index: m.index }));
     }
     // Errors already cleaned of the URL (Go's url.Error unwrapped, or the token scrubbed) are fine.
-    if (!/url\.Error|\.Err\b|redactToken|scrubToken|\.replace\([^)\n]*[Tt]oken/.test(code)) {
+    if (!/url\.Error|\.Err\b|redactToken|scrubToken|\.replace\([^)\n]{0,300}[Tt]oken/.test(code)) {
       for (const m of matches(code, BOT_URL)) {
         out.push(finding('web/token-in-request-url', { file: f, index: m.index, matchKey: `bot-url:${f.path}` }));
         break;

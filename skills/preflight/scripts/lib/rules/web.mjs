@@ -29,14 +29,14 @@ export function checkWeb(ctx) {
     const v = view(f);
     if (!v) continue;
     const code = v.code;
-    if (/Content-Security-Policy|contentSecurityPolicy|helmet['"]?\s*\)?\s*\(|\bcsp\b/i.test(code)) csp = true;
-    if (/X-Frame-Options|frame-ancestors|frameguard|helmet['"]?\s*\)?\s*\(/i.test(code)) frame = true;
-    if (/Strict-Transport-Security|\bhsts\b|SECURE_HSTS_SECONDS|helmet['"]?\s*\)?\s*\(|Talisman\(|force_ssl/i.test(code)) hsts = true;
+    if (/Content-Security-Policy|contentSecurityPolicy|helmet['"]?\s*(?:\)\s*)?\(|\bcsp\b/i.test(code)) csp = true;
+    if (/X-Frame-Options|frame-ancestors|frameguard|helmet['"]?\s*(?:\)\s*)?\(/i.test(code)) frame = true;
+    if (/Strict-Transport-Security|\bhsts\b|SECURE_HSTS_SECONDS|helmet['"]?\s*(?:\)\s*)?\(|Talisman\(|force_ssl/i.test(code)) hsts = true;
 
     if (['js', 'py', 'json', 'yaml', 'toml', 'php'].includes(f.lang) || f.base === '_headers') {
       // CORS
       const credentials = /credentials\s*:\s*true|Allow-Credentials['"]?\s*[:,]\s*['"]?true|allow_credentials\s*=\s*True|CORS_ALLOW_CREDENTIALS\s*=\s*True|supports_credentials\s*=\s*True/i.test(code);
-      const wildcard = [...matches(code, /\borigin\s*:\s*(?:['"]\*['"]|true\b|\(\s*\w*\s*,\s*(?:callback|cb)\s*\)\s*=>\s*(?:callback|cb)\(\s*null\s*,\s*true\s*\))|Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*['"]|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\]|CORS_(?:ALLOW_ALL_ORIGINS|ORIGIN_ALLOW_ALL)\s*=\s*True|origins\s*=\s*['"]\*['"]/g)];
+      const wildcard = [...matches(code, /\borigin\s*:\s*(?:['"]\*['"]|true\b|\(\s*(?:\w+\s*)?,\s*(?:callback|cb)\s*\)\s*=>\s*(?:callback|cb)\(\s*null\s*,\s*true\s*\))|Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*['"]|allow_origins\s*=\s*\[\s*['"]\*['"]\s*\]|CORS_(?:ALLOW_ALL_ORIGINS|ORIGIN_ALLOW_ALL)\s*=\s*True|origins\s*=\s*['"]\*['"]/g)];
       const reflect = [...matches(code, /Access-Control-Allow-Origin['"]?\s*[:,]\s*(?:req|request)\.headers(?:\.get\(\s*['"]origin['"]\s*\)|\.origin|\[['"]origin['"]\])/gi)];
       // `origin: true` is how per-request CORS is applied after the code has checked the origin itself.
       const checksOrigin = /function\s+\w*(?:allowed|valid|trusted|whitelisted|permitted)\w*origin|is(?:Allowed|Valid|Trusted)Origin\s*\(|allowedOrigins?\.(?:includes|has|some|indexOf)|(?:white|allow)list\w*\.(?:includes|has|some|indexOf)/i.test(code);

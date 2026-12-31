@@ -145,7 +145,7 @@ function unboundedJs(f, v, code, out) {
   const DB_CALL = /\.(?:findMany|findAll|find|findAndCountAll|findAndCount|aggregate|paginate|getMany|getManyAndCount)\s*\(|\b(?:prisma|db|knex|sql|supabase)\b[\s\S]{0,200}$|\.from\(\s*['"`]\w+['"`]\s*\)|\.select\s*\(/;
   const nearDb = (i) => DB_CALL.test(code.slice(Math.max(0, i - 350), i));
   // A bare `query` counts only when this file binds it to the raw request (not to a parsed or validated object).
-  const rawQuery = /(?:const|let|var)\s+query\s*=\s*(?:req|request|ctx|ctx\.request|c\.req)\.query\b|\{\s*[^}]*\bquery\b[^}]*\}\s*=\s*(?:req|request|ctx|ctx\.request)\b|\(\s*\{\s*[^}]*\bquery\b[^}]*\}\s*(?::[^)]*)?\)\s*=>/.test(code)
+  const rawQuery = /(?:const|let|var)\s+query\s*=\s*(?:req|request|ctx|ctx\.request|c\.req)\.query\b|\{[^{}]{0,1000}?\bquery\b[^}]{0,1000}\}\s*=\s*(?:req|request|ctx|ctx\.request)\b|\(\s*\{[^{}]{0,1000}?\bquery\b[^}]{0,1000}\}\s*(?::[^)]{0,500})?\)\s*=>/.test(code)
     && !/(?:const|let)\s+query\s*=\s*(?:await\s+)?[\w.]*(?:parse|safeParse|validate|parseAsync)\w*\s*\(/.test(code);
   const fromRequest = (text) => !/(?<![.\w])query\??\./.test(text.replace(/(?:req|request|ctx|ctx\.request)\.query/g, '')) || rawQuery;
   const sinkForm = (t) => /^\.(?:limit|take)\b/.test(t) || /^LIMIT\s/.test(t);
