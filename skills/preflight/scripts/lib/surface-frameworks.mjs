@@ -121,7 +121,7 @@ function djangoView(ctx, name, nearDir, wrapper, depth = 0) {
     if (drf && st.drfDefault && !/permission_classes\s*=/.test(body)) auth = true;
     if (/def\s+dispatch\s*\([\s\S]{0,600}?(?:is_authenticated|login|PermissionDenied|raise\s+Http404)/.test(body)) auth = true;
     // Methods from handlers and generic bases.
-    const own = [...body.matchAll(/^[^\S\r\n]+def\s+(get|post|put|patch|delete)\s*\(/gm)].map((x) => x[1].toUpperCase());
+    const own = [...body.matchAll(/^[^\S\r\n\u2028\u2029]+def\s+(get|post|put|patch|delete)\s*\(/gm)].map((x) => x[1].toUpperCase());
     const set = new Set(own);
     if (/ModelViewSet\b/.test(bases) && !/ReadOnly/.test(bases)) ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].forEach((x) => set.add(x));
     if (DJ_GET_ONLY.test(bases)) set.add('GET');
@@ -240,10 +240,14 @@ function laravelMethodBody(code, method) {
 const chainMw = (chain) => [...chain.matchAll(/middleware\(\s*([^)]*)\)|['"]middleware['"]\s*=>\s*(\[[^\]]*\]|['"][^'"]*['"])/g)].map((x) => x[1] || x[2]).join(' ');
 const chainPrefix = (chain) => (chain.match(/prefix\(\s*['"]([^'"]*)['"]|['"]prefix['"]\s*=>\s*['"]([^'"]*)['"]/) || []).slice(1).find(Boolean) || '';
 
-/** Route groups with a closure body: Route::middleware(...)->prefix(...)->group(function () { ... }) and Route::group([...], function () { ... }). */
+/**
+ * Route groups with a closure body: Route::middleware(...)->prefix(...)->group(function () { ... }) and Route::group([...], function () { ... }).
+ * Chained calls are read as one piece. A pattern that counts them one by one can split them in too many ways, and a few
+ * dozen of them then never finish.
+ */
 function laravelGroups(code) {
   const groups = [];
-  for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]*?\)\s*->\s*)*)group\(\s*(\[[^\]]*\]\s*,\s*)?(?:static\s+)?function\s*\([^)]*\)\s*(?::\s*\w+\s*)?\{/gi)) {
+  for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]{0,2000}?\)\s*->\s*)?)group\(\s*(\[[^\]]{0,1000}\]\s*,\s*)?(?:static\s+)?function\s*\([^)]{0,1000}\)\s*(?::\s*\w+\s*)?\{/gi)) {
     const open = m.index + m[0].length - 1;
     const close = closeBrace(code, open);
     const chain = `${m[1] || ''} ${m[2] || ''}`;
@@ -270,11 +274,11 @@ function laravelMounts(ctx) {
     for (const g of code.matchAll(/appendToGroup\(\s*['"](\w+)['"]\s*,\s*\[([\s\S]*?)\]/g)) groupsByName.set(g[1], `${groupsByName.get(g[1]) || ''} ${g[2]}`);
     if (!/routes\/|__DIR__/.test(code)) continue;
     const groups = laravelGroups(code);
-    for (const m of code.matchAll(/require(?:_once)?\s*\(?\s*(?:__DIR__\s*\.\s*['"]\/([\w.\/-]+\.php)['"]|base_path\(\s*['"]routes\/([\w.\/-]+\.php)['"]\s*\))/g)) {
+    for (const m of code.matchAll(/require(?:_once)?\s*(?:\(\s*)?(?:__DIR__\s*\.\s*['"]\/([\w.\/-]+\.php)['"]|base_path\(\s*['"]routes\/([\w.\/-]+\.php)['"]\s*\))/g)) {
       const inG = groups.filter((g) => m.index > g.start && m.index < g.end);
       mounts.set(posix.basename(m[1] || m[2]), { mw: inG.map((g) => g.mw).join(' '), prefix: inG.map((g) => g.prefix).filter(Boolean).join('/'), from: x.path });
     }
-    for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]*?\)\s*->\s*)*)group\(\s*base_path\(\s*['"]routes\/([\w.\/-]+\.php)['"]\s*\)/gi)) {
+    for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]{0,2000}?\)\s*->\s*)?)group\(\s*base_path\(\s*['"]routes\/([\w.\/-]+\.php)['"]\s*\)/gi)) {
       mounts.set(posix.basename(m[2]), { mw: chainMw(m[1] || ''), prefix: chainPrefix(m[1] || ''), from: x.path });
     }
   }
@@ -297,13 +301,16 @@ export function laravelEntries(ctx, f, out) {
   const apiFile = f.base === 'api.php';
   const mountMw = mount ? mount.mw : apiFile ? `'api' ${groupsByName.get('api') || ''}` : '';
   const mountPrefix = mount ? mount.prefix : apiFile ? 'api' : '';
-  for (const m of code.matchAll(/Route::(get|post|put|patch|delete|any|match|resource|apiResource)\(\s*(?:\[[^\]]*\]\s*,\s*)?['"]([^'"]*)['"]\s*,\s*([^;]*?)\)\s*((?:->\s*\w+\([^;]*?\)\s*)*);/gs)) {
+  for (const m of code.matchAll(/Route::(get|post|put|patch|delete|any|match|resource|apiResource)\(\s*(?:\[[^\]]{0,1000}\]\s*,\s*)?['"]([^'"]{0,1000})['"]\s*,\s*(?!\s)([^;]{0,4000}\)\s{0,200});/gs)) {
+    // What the route runs, and the calls chained onto it: ->middleware('auth')->name('home').
+    const cut = m[3].search(/\)\s*(?:$|->\s*\w+\()/);
+    const target = m[3].slice(0, cut);
+    const chain = m[3].slice(cut + 1);
     const verb = m[1].toLowerCase();
     const inGroups = groups.filter((g) => m.index > g.start && m.index < g.end);
-    const mw = `${mountMw} ${inGroups.map((g) => g.mw).join(' ')} ${(m[4].match(/middleware\(([^)]*)\)/g) || []).join(' ')}`;
-    const without = (m[4].match(/withoutMiddleware\(([^)]*)\)/) || [])[1] || '';
+    const mw = `${mountMw} ${inGroups.map((g) => g.mw).join(' ')} ${(chain.match(/middleware\(([^)]*)\)/g) || []).join(' ')}`;
+    const without = (chain.match(/withoutMiddleware\(([^)]*)\)/) || [])[1] || '';
     const prefix = inGroups.map((g) => g.prefix).filter(Boolean).join('/');
-    const target = m[3];
     const ctrl = (target.match(/(\w+)::class(?:\s*,\s*['"](\w+)['"])?/) || target.match(/['"](\w+)@(\w+)['"]/) || []);
     const list = verb === 'resource' || verb === 'apiresource'
       ? LARAVEL_RESOURCE.filter(([a]) => verb === 'resource' || !['create', 'edit'].includes(a)).map(([a, meth, suffix]) => ({ action: a, method: meth, path: `${m[2]}${suffix}` }))
@@ -355,9 +362,9 @@ function railsControllers(ctx) {
   for (const f of ctx.files) {
     if (f.ext !== '.rb' || f.isNonProd || !/(^|\/)app\/controllers\//.test(f.path)) continue;
     const code = rubyCode(f);
-    const m = code && code.match(/^[^\S\r\n]*class\s+([\w:]+)\s*<\s*([\w:]+)/m);
+    const m = code && code.match(/^[^\S\r\n\u2028\u2029]*class\s+([\w:]+)\s*<\s*([\w:]+)/m);
     if (!m) continue;
-    const callbacks = [...code.matchAll(/^[^\S\r\n]*(before_action|prepend_before_action|skip_before_action|before_filter|skip_before_filter)\s+([^\n]*)/gm)].map((x) => ({ skip: /skip/.test(x[1]), text: x[2] }));
+    const callbacks = [...code.matchAll(/^[^\S\r\n\u2028\u2029]*(before_action|prepend_before_action|skip_before_action|before_filter|skip_before_filter)\s+([^\n]*)/gm)].map((x) => ({ skip: /skip/.test(x[1]), text: x[2] }));
     map.set(m[1], { f, code, parent: m[2], callbacks, name: m[1] });
   }
   ctx._rails = map;
@@ -391,7 +398,7 @@ export function railsEntries(ctx, f, out) {
   const ctrl = [...railsControllers(ctx).values()].find((c) => c.f === f);
   if (!ctrl) return;
   const code = ctrl.code;
-  const publicPart = code.split(/^[^\S\r\n]*(?:private|protected)\s*$/m)[0];
+  const publicPart = code.split(/^[^\S\r\n\u2028\u2029]*(?:private|protected)\s*$/m)[0];
   const routes = ctx._railsRoutes ??= ctx.files.filter((x) => /(^|\/)config\/routes\.rb$/.test(x.path)).map((x) => rubyCode(x) || '').join('\n');
   const base = `/${ctrl.name.replace(/Controller$/, '').split('::').map((s) => s.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()).join('/')}`;
   for (const m of publicPart.matchAll(/^\s{2,4}def\s+([a-z_]\w*[!?]?)/gm)) {
@@ -433,8 +440,8 @@ export function goEntries(ctx, f, out) {
   const code = stripJsComments(raw);
   // Router groups and their middleware (gin, echo, fiber): v1 := r.Group("/api", AuthRequired()); v1.Use(Auth())
   const vars = new Map();
-  for (const m of code.matchAll(/(\w+)\s*:?=\s*(\w+)\.Group\(\s*"([^"]*)"\s*(?:,([^\n)]*(?:\([^)]*\))?[^\n)]*))?\)/g)) vars.set(m[1], { parent: m[2], prefix: m[3], mw: m[4] || '' });
-  for (const m of code.matchAll(/(\w+)\.Use\(([^\n]*)\)/g)) {
+  for (const m of code.matchAll(/\b(\w{1,200})\s*:?=\s*(\w{1,200})\.Group\(\s*"([^"]{0,500})"\s*(?:,([^\n)]{0,1000}(?:\([^)]{0,500}\)[^\n)]{0,500})?))?\)/g)) vars.set(m[1], { parent: m[2], prefix: m[3], mw: m[4] || '' });
+  for (const m of code.matchAll(/\b(\w{1,200})\.Use\(([^\n]{0,2000})\)/g)) {
     const v = vars.get(m[1]) || { parent: null, prefix: '', mw: '' };
     v.mw += ` ${m[2]}`;
     vars.set(m[1], v);
@@ -453,7 +460,7 @@ export function goEntries(ctx, f, out) {
     const inner = code.slice(open, close === -1 ? code.length : close);
     scopes.push({ start: open, end: close === -1 ? code.length : close, prefix: m[2] || '', mw: (inner.match(/\.Use\(([^\n]*)\)/g) || []).join(' ') });
   }
-  for (const m of code.matchAll(/(\w+)(?:\.With\(([^\n]*?)\))?\.(GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|HandleFunc|Handle|Method)\(\s*(?:"(\w+)"\s*,\s*)?"([^"]+)"\s*,([^\n]*)/g)) {
+  for (const m of code.matchAll(/\b(\w{1,200})(?:\.With\(([^\n]{0,500}?)\))?\.(GET|POST|PUT|PATCH|DELETE|Any|Get|Post|Put|Patch|Delete|HandleFunc|Handle|Method)\(\s*(?:"(\w+)"\s*,\s*)?"([^"]{1,1000})"\s*,([^\n]*)/g)) {
     let method = (m[3] === 'Method' ? m[4] : m[3]).toUpperCase();
     let path = m[5];
     const pat = path.match(/^(GET|POST|PUT|PATCH|DELETE)\s+(\S+)/);

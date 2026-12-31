@@ -12,6 +12,10 @@ Added
 - 282 rules in total. Checked on about 38 public repositories.
 - `references/secure-coding.md`: a write-time secure-coding companion to the audit. Covers input-into-sink (SQLi, XSS, SSRF, SSTI, deserialization, path traversal, uploads), auth and sessions, authorization (IDOR/BOLA, BFLA, mass assignment), CSRF and CORS, secrets and supply chain, transport and infra, mobile and game clients, and AI-app input/output handling, each cross-linked to the matching `fix-playbooks.md` recipe and `framework-defaults.md` note. Reached from a new row in the skill's mode table for writing new code or reviewing a diff before merge.
 
+Fixed
+- Five patterns that a project could use to keep preflight busy for good: a value of capital letters given to a name like `apiSecret`, many decorators on a Nest method, and long chains of calls in Laravel route files (three patterns). A few dozen characters or links were enough. What they match has not changed.
+- Big files written to be slow no longer stall a scan. A security header, `helmet`, `require` or `include` followed by 300 KB of spaces, or a file full of an invisible line separator, used to take from half a minute to hours. Such files now take a second or less.
+
 ## 1.3.0 (2026-12-21)
 
 Trust, identity and race checks, drawn from a full security review of a production support desk. Run against that codebase before its fixes, the new rules point at the lines behind 10 of the confirmed bugs; after the fixes they report nothing.

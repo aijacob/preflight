@@ -167,7 +167,7 @@ function generic(ctx, f, v, out) {
     // Identifiers, not credentials: no digits, and either the value spells a secret word itself
     // ("authemailnotificationpasswordchanged", "immich:changeToken", "org:apikey:write") or it is a
     // multi-word camelCase / PascalCase name ("McpElicitURLMode", "frontComponentHostCommunicationApi").
-    if (/^[A-Za-z._:-]+$/.test(value) && (/password|secret|token|passwd|key/i.test(value) || /^[A-Za-z][a-z]+(?:[A-Z][a-z]*|[A-Z]+(?=[A-Z]|$)){2,}$/.test(value))) continue;
+    if (/^[A-Za-z._:-]+$/.test(value) && (/password|secret|token|passwd|key/i.test(value) || /^[A-Za-z][a-z]+(?:[A-Z][a-z]*){2,}$/.test(value))) continue;
     if (/^--[\w-]+$/.test(value)) continue; // CSS custom property names: design "tokens"
     if (/^[a-z_]\w*(?:\.[A-Za-z_]\w*){2,}$/.test(value)) continue; // dotted module paths: django.contrib.auth.tokens.X
     if (/^\d{6,}/.test(name)) continue; // a migration name used as a JSON key ("20250326_add_api_keys": "<checksum>")

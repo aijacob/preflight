@@ -44,7 +44,7 @@ function allowlisted(code, args) {
 export function taintPattern(code, requestFile = true) {
   REQ_SOURCE = requestFile ? `(?:${REQ_EXPLICIT}|${REQ_GENERIC})` : `(?:${REQ_EXPLICIT})`;
   const names = new Set();
-  const assign = new RegExp(String.raw`(?:const|let|var)\s+(\w+)\s*(?::\s*[\w<>\[\]| ]+)?=\s*[^;\n]{0,300}?${REQ_SOURCE}`, 'g');
+  const assign = new RegExp(String.raw`(?:const|let|var)\s+(\w+)\s*(?::\s*(?!\s)[\w<>\[\]| ]+)?=\s*(?!\s)[^;\n]{0,300}?${REQ_SOURCE}`, 'g');
   for (const m of code.matchAll(assign)) {
     // A value passed through a resolver/validator (`resolvePlatformApiUrl(strategy, request.path)`) is no longer raw input.
     const rhs = m[0].slice(m[0].indexOf('=') + 1);
@@ -62,7 +62,7 @@ export function taintPattern(code, requestFile = true) {
   // NestJS: @Body() dto, @Query('q') q, @Param('id') id
   for (const m of code.matchAll(/@(?:Body|Query|Param|Headers)\([^)]{0,200}\)\s+(\w+)/g)) names.add(m[1]);
   // Python / Flask
-  for (const m of code.matchAll(/(\w+)\s*=\s*request\.(?:args|form|values|json|get_json\(\)|GET|POST|data|query_params)(?:\.get\(|\[)/g)) names.add(m[1]);
+  for (const m of code.matchAll(/\b(\w{1,200})\s*=\s*request\.(?:args|form|values|json|get_json\(\)|GET|POST|data|query_params)(?:\.get\(|\[)/g)) names.add(m[1]);
   const vars = [...names].filter((n) => !['req', 'res', 'request', 'response', 'body', 'data'].includes(n));
   return new RegExp(`(?:${REQ_SOURCE}${vars.length ? `|\\b(?:${vars.join('|')})\\b` : ''})`);
 }
@@ -199,7 +199,7 @@ export function checkInjection(ctx) {
         // Regex DoS
         for (const m of matches(code, /new\s+RegExp\s*\(\s*([^,)\n]+)/g)) if (tainted(m[1]) && !/escape/i.test(m[1])) out.push(finding('injection/regex-dos', { file: f, index: m.index }));
         // Prototype pollution
-        for (const m of matches(code, /\b(?:_\.merge|merge|deepmerge|deepMerge|mergeDeep|defaultsDeep|_\.defaultsDeep|\$\.extend\(\s*true)\s*\(\s*[^,]{0,800},\s*(?:req\.body|request\.body|body|req\.query|await\s+req\.json\(\))/g)) out.push(finding('injection/prototype-pollution', { file: f, index: m.index }));
+        for (const m of matches(code, /\b(?:_\.merge|merge|deepmerge|deepMerge|mergeDeep|defaultsDeep|_\.defaultsDeep|\$\.extend\(\s*true)\s*\(\s*(?!\s)[^,]{0,800},\s*(?:req\.body|request\.body|body|req\.query|await\s+req\.json\(\))/g)) out.push(finding('injection/prototype-pollution', { file: f, index: m.index }));
         for (const m of matches(code, /require\(\s*['"]node-serialize['"]\s*\)|from\s+['"]node-serialize['"]/g)) out.push(finding('injection/deserialization', { file: f, index: m.index, severity: 'critical', message: 'node-serialize evaluates functions during unserialize (known RCE).' }));
       }
       // eval: anywhere (client eval of server data is still XSS)
@@ -312,7 +312,7 @@ export function checkInjection(ctx) {
       }
       for (const m of matches(code, new RegExp(String.raw`\b(?:system|exec|shell_exec|passthru|popen|proc_open)\s*\([^;]{0,300}${SG}`, 'g'))) out.push(finding('injection/command', { file: f, index: m.index, severity: 'critical' }));
       for (const m of matches(code, new RegExp(String.raw`\beval\s*\(\s*(?:${SG}|\$\w+)`, 'g'))) out.push(finding('injection/code-eval', { file: f, index: m.index, severity: new RegExp(SG).test(m[0]) ? 'critical' : 'high' }));
-      for (const m of matches(code, new RegExp(String.raw`\b(?:include|require)(?:_once)?\s*\(?\s*[^;]{0,300}${SG}`, 'g'))) out.push(finding('injection/path-traversal', { file: f, index: m.index, severity: 'critical', message: 'A PHP include path comes from the request (local/remote file inclusion).' }));
+      for (const m of matches(code, new RegExp(String.raw`\b(?:include|require)(?:_once)?\s*(?:\(\s*)?(?!\s)[^;]{0,300}${SG}`, 'g'))) out.push(finding('injection/path-traversal', { file: f, index: m.index, severity: 'critical', message: 'A PHP include path comes from the request (local/remote file inclusion).' }));
       for (const m of matches(code, new RegExp(String.raw`\b(?:file_get_contents|fopen|readfile|file)\s*\(\s*${SG}`, 'g'))) out.push(finding('injection/path-traversal', { file: f, index: m.index }));
       for (const m of matches(code, new RegExp(String.raw`\bunserialize\s*\(\s*[^;]{0,300}${SG}`, 'g'))) out.push(finding('injection/deserialization', { file: f, index: m.index, severity: 'critical' }));
       for (const m of matches(code, new RegExp(String.raw`(?:\becho|\bprint|<\?=)\s*${SG}`, 'g'))) out.push(finding('injection/xss', { file: f, index: m.index, severity: 'high', message: 'Request data is echoed into the page without htmlspecialchars().' }));
