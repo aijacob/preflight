@@ -240,10 +240,14 @@ function laravelMethodBody(code, method) {
 const chainMw = (chain) => [...chain.matchAll(/middleware\(\s*([^)]*)\)|['"]middleware['"]\s*=>\s*(\[[^\]]*\]|['"][^'"]*['"])/g)].map((x) => x[1] || x[2]).join(' ');
 const chainPrefix = (chain) => (chain.match(/prefix\(\s*['"]([^'"]*)['"]|['"]prefix['"]\s*=>\s*['"]([^'"]*)['"]/) || []).slice(1).find(Boolean) || '';
 
-/** Route groups with a closure body: Route::middleware(...)->prefix(...)->group(function () { ... }) and Route::group([...], function () { ... }). */
+/**
+ * Route groups with a closure body: Route::middleware(...)->prefix(...)->group(function () { ... }) and Route::group([...], function () { ... }).
+ * Chained calls are read as one piece. A pattern that counts them one by one can split them in too many ways, and a few
+ * dozen of them then never finish.
+ */
 function laravelGroups(code) {
   const groups = [];
-  for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]*?\)\s*->\s*)*)group\(\s*(\[[^\]]*\]\s*,\s*)?(?:static\s+)?function\s*\([^)]*\)\s*(?::\s*\w+\s*)?\{/gi)) {
+  for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]{0,2000}?\)\s*->\s*)?)group\(\s*(\[[^\]]{0,1000}\]\s*,\s*)?(?:static\s+)?function\s*\([^)]{0,1000}\)\s*(?::\s*\w+\s*)?\{/gi)) {
     const open = m.index + m[0].length - 1;
     const close = closeBrace(code, open);
     const chain = `${m[1] || ''} ${m[2] || ''}`;
@@ -274,7 +278,7 @@ function laravelMounts(ctx) {
       const inG = groups.filter((g) => m.index > g.start && m.index < g.end);
       mounts.set(posix.basename(m[1] || m[2]), { mw: inG.map((g) => g.mw).join(' '), prefix: inG.map((g) => g.prefix).filter(Boolean).join('/'), from: x.path });
     }
-    for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]*?\)\s*->\s*)*)group\(\s*base_path\(\s*['"]routes\/([\w.\/-]+\.php)['"]\s*\)/gi)) {
+    for (const m of code.matchAll(/Route::((?:[a-z]+\([^;{]{0,2000}?\)\s*->\s*)?)group\(\s*base_path\(\s*['"]routes\/([\w.\/-]+\.php)['"]\s*\)/gi)) {
       mounts.set(posix.basename(m[2]), { mw: chainMw(m[1] || ''), prefix: chainPrefix(m[1] || ''), from: x.path });
     }
   }
@@ -297,13 +301,16 @@ export function laravelEntries(ctx, f, out) {
   const apiFile = f.base === 'api.php';
   const mountMw = mount ? mount.mw : apiFile ? `'api' ${groupsByName.get('api') || ''}` : '';
   const mountPrefix = mount ? mount.prefix : apiFile ? 'api' : '';
-  for (const m of code.matchAll(/Route::(get|post|put|patch|delete|any|match|resource|apiResource)\(\s*(?:\[[^\]]*\]\s*,\s*)?['"]([^'"]*)['"]\s*,\s*([^;]*?)\)\s*((?:->\s*\w+\([^;]*?\)\s*)*);/gs)) {
+  for (const m of code.matchAll(/Route::(get|post|put|patch|delete|any|match|resource|apiResource)\(\s*(?:\[[^\]]{0,1000}\]\s*,\s*)?['"]([^'"]{0,1000})['"]\s*,\s*([^;]{0,4000}\)\s{0,200});/gs)) {
+    // What the route runs, and the calls chained onto it: ->middleware('auth')->name('home').
+    const cut = m[3].search(/\)\s*(?:$|->\s*\w+\()/);
+    const target = m[3].slice(0, cut);
+    const chain = m[3].slice(cut + 1);
     const verb = m[1].toLowerCase();
     const inGroups = groups.filter((g) => m.index > g.start && m.index < g.end);
-    const mw = `${mountMw} ${inGroups.map((g) => g.mw).join(' ')} ${(m[4].match(/middleware\(([^)]*)\)/g) || []).join(' ')}`;
-    const without = (m[4].match(/withoutMiddleware\(([^)]*)\)/) || [])[1] || '';
+    const mw = `${mountMw} ${inGroups.map((g) => g.mw).join(' ')} ${(chain.match(/middleware\(([^)]*)\)/g) || []).join(' ')}`;
+    const without = (chain.match(/withoutMiddleware\(([^)]*)\)/) || [])[1] || '';
     const prefix = inGroups.map((g) => g.prefix).filter(Boolean).join('/');
-    const target = m[3];
     const ctrl = (target.match(/(\w+)::class(?:\s*,\s*['"](\w+)['"])?/) || target.match(/['"](\w+)@(\w+)['"]/) || []);
     const list = verb === 'resource' || verb === 'apiresource'
       ? LARAVEL_RESOURCE.filter(([a]) => verb === 'resource' || !['create', 'edit'].includes(a)).map(([a, meth, suffix]) => ({ action: a, method: meth, path: `${m[2]}${suffix}` }))

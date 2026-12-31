@@ -187,7 +187,7 @@ function nestEntries(ctx, f, out) {
   const classDecos = code.slice(0, code.search(/export\s+class\s/) === -1 ? 0 : code.search(/export\s+class\s/));
   const classGuard = /@UseGuards\s*\(|@Auth\w*\s*\(|@Authorized\s*\(|@ApiBearerAuth\s*\(\s*\)[\s\S]{0,200}@UseGuards/.test(classDecos);
   const prefix = (classDecos.match(/@Controller\s*\(\s*['"`]([^'"`]*)['"`]/) || [])[1] || '';
-  for (const m of matches(code, /((?:\s*@\w+(?:\.\w+)?\s*\([^)]{0,400}\)\s*)+)\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(/g)) {
+  for (const m of matches(code, /(@\w+(?:\.\w+)?\s*\([^)]{0,400}\)(?:\s*@\w+(?:\.\w+)?\s*\([^)]{0,400}\))*)\s*(?:public\s+|private\s+|protected\s+)?(?:async\s+)?(\w+)\s*\(/g)) {
     const decos = m[1];
     const http = decos.match(/@(Get|Post|Put|Patch|Delete|All)\s*\(\s*(?:['"`]([^'"`]*)['"`])?/);
     if (!http) continue;
