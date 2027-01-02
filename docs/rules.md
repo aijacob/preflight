@@ -1,6 +1,6 @@
 # preflight rules
 
-282 rules across 15 areas. Generated from the rule registry; do not edit by hand.
+290 rules across 15 areas. Generated from the rule registry; do not edit by hand.
 
 ## Secrets
 
@@ -838,6 +838,14 @@ Admin pages are rendered without any server-side auth check in the page, its lay
 
 **Fix:** Check the session AND an admin role in the admin layout (server component) or middleware, and again in every admin API route/server action.
 
+### auth/api-key-never-ends
+
+**API keys have no end date** · default severity: low · confidence: medium · CWE-613
+
+The table that stores the keys this app hands out has no expiry column. A key that leaks in a log, an old laptop or a former supplier's system works for ever, and nobody is prompted to replace it.
+
+**Fix:** Add `expires_at`, check it on every request, offer a default such as 90 days when a key is made, and show when each key was last used. Limit what each key may do as well.
+
 ### auth/client-ip-first-forwarded
 
 **Client IP taken from the first X-Forwarded-For entry** · default severity: medium · confidence: medium · CWE-348
@@ -901,6 +909,14 @@ The secret that signs JWTs or session cookies is a literal in the code, so anyon
 The handler loads or changes a record by an id from the URL or body, but never compares it to the current user. Changing the id in the request may expose other users' data (IDOR).
 
 **Fix:** Add the owner to the query: `where: { id, userId: session.user.id }` / `.eq("id", id).eq("user_id", user.id)`, or rely on RLS with the user-scoped Supabase client.
+
+### auth/inbound-email-unverified
+
+**Incoming email matched to a person by its From address alone** · default severity: medium · confidence: low · CWE-290
+
+Anyone can write any From address. The mail is matched to a customer or user without reading whether SPF, DKIM or DMARC passed, so a forged message lands in that person's history and can join their conversation, get replies with their details or trigger actions in their name.
+
+**Fix:** Read the Authentication-Results header your own mail server added (the topmost one with its name) or check DKIM yourself. Treat a message without a pass for the From domain as unverified: label it, give it its own record and keep it out of existing threads.
 
 ### auth/insecure-cookie
 
@@ -966,6 +982,14 @@ Without rate limiting or lockout, attackers can brute-force passwords, enumerate
 
 **Fix:** Rate limit by IP and by account (e.g. @upstash/ratelimit) and return HTTP 429 when exceeded. Lock the account for 15 minutes after 5 failed logins, and add a bot check on signup.
 
+### auth/open-first-setup
+
+**First visitor to a new server becomes the administrator** · default severity: high · confidence: medium · CWE-306
+
+While there are no users, the setup or sign-up handler creates an administrator for whoever asks. A new server on a public address is found by scanners within minutes, so a stranger can claim it before its owner does. The same happens again if the users table is ever empty.
+
+**Fix:** Require a one-time setup code that only the person at the server can read: print it in the server log or take it from an environment variable, compare it in constant time and throw it away after use. Creating the first administrator from the command line works too.
+
 ### auth/plaintext-password
 
 **Password stored or compared in plain text** · default severity: high · confidence: medium · CWE-256
@@ -973,6 +997,14 @@ Without rate limiting or lockout, attackers can brute-force passwords, enumerate
 Passwords are saved or compared without hashing. One database leak exposes every user's password (and their other accounts, since people reuse them).
 
 **Fix:** Hash with bcrypt/argon2 (`await bcrypt.hash(pw, 12)`, `bcrypt.compare`) or, better, use a managed auth provider.
+
+### auth/private-peer-is-proxy
+
+**Every private address is trusted as the proxy** · default severity: medium · confidence: medium · CWE-348
+
+X-Forwarded-For is believed whenever the connection comes from a private or loopback address. Another container, a colleague on the same network or a published Docker port (where every visitor seems to come from the bridge address) can then write any client IP, which defeats rate limits, lockouts, IP blocks and audit logs.
+
+**Fix:** Trust the header only from proxies named in a setting (`TRUSTED_PROXIES`, as addresses or ranges), use the connection address when the setting is empty, and walk the header from the right.
 
 ### auth/public-endpoint
 
@@ -1086,6 +1118,14 @@ The token is read, then deleted without checking that the delete removed a row. 
 
 **Fix:** Redeem by deleting (or updating `used_at`) with the token in the WHERE clause and check the affected row count, or use `DELETE ... RETURNING`; continue only when exactly one row changed.
 
+### auth/two-factor-replaced-early
+
+**Starting two-step setup switches the current one off** · default severity: medium · confidence: medium · CWE-308
+
+The handler that begins setup stores a new secret over the one in use and marks two-step verification as off. Someone with a stolen session only has to open the setup page to remove the second step, and a person who stops halfway loses their protection without noticing.
+
+**Fix:** Keep the new secret apart (`totp_pending_secret`) and swap it in only after a code made with it is accepted. Ask for the password, and a current code when two-step verification is on, before setup, disabling or new recovery codes.
+
 ### auth/unprotected-mutation
 
 **Endpoint changes data without checking who is calling** · default severity: high · confidence: medium · CWE-306
@@ -1151,6 +1191,14 @@ Next.js parses the body before your handler runs, so the raw bytes needed for si
 The webhook trusts whatever JSON is POSTed to it. Anyone can send a fake `checkout.session.completed` and get your product for free, or mark invoices paid.
 
 **Fix:** Read the raw body (`await req.text()`), then `stripe.webhooks.constructEvent(raw, req.headers.get("stripe-signature"), process.env.STRIPE_WEBHOOK_SECRET)` and reject on error.
+
+### payments/webhook-answered-first
+
+**Webhook answered before the event is saved** · default severity: medium · confidence: medium · CWE-754
+
+The handler says 200 and only then stores the event. If the process restarts or the database refuses the write in between, the sender believes it was delivered and never sends it again: a lost payment, message or cancellation that leaves no trace.
+
+**Fix:** Check the signature, write the raw event to a table or durable queue, then answer 200, and work on it from there. Answer with an error when the write fails so the sender tries again, and skip event ids you already have.
 
 ### payments/webhook-parsed-body
 
@@ -1453,6 +1501,14 @@ The handler takes data from the request and writes it to the database without ch
 Production source maps let anyone download your original source code, including comments, internal endpoints and logic you assumed was private.
 
 **Fix:** Turn them off (`productionBrowserSourceMaps: false`, `build.sourcemap: false` or `"hidden"`), or upload them privately to your error tracker instead of serving them.
+
+### web/secret-follows-address
+
+**Saved secret kept when the address it is sent to changes** · default severity: medium · confidence: medium · CWE-522
+
+The settings form shows a mask instead of the secret, and saving the mask keeps the stored value. The server address in the same form can change at the same time, so anyone who can edit the settings points it at their own server and receives the API key, mail password or client secret they were never shown.
+
+**Fix:** When the host, URL or issuer differs from the saved one, ask for the secret again and refuse the mask. Compare scheme, host and port before restoring the stored value, in test-connection endpoints too.
 
 ### web/server-actions-any-origin
 
@@ -1997,6 +2053,14 @@ This path is one the Shai-Hulud family writes into repositories it has infected.
 **Fix:** Treat this repository and every machine that opened it as compromised: remove the file from every branch, rotate npm, GitHub, cloud and SSH credentials, and look for workflows and branches nobody on the team created.
 
 ## Infrastructure
+
+### infra/base-image-ended
+
+**Container built on a version that no longer gets security fixes** · default severity: medium · confidence: high · CWE-1104
+
+The base image, or the system inside it, is past its end-of-life date. New holes in its packages stay open however often you rebuild, and package scanners may say nothing because no fix exists.
+
+**Fix:** Move to a supported version, rebuild, and let Dependabot or Renovate watch the Dockerfile. Dates are on https://endoflife.date.
 
 ### infra/compose-default-password
 

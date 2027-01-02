@@ -21,6 +21,7 @@ import { checkGit, scanHistory } from './rules/git.mjs';
 import { checkReady } from './rules/ready.mjs';
 import { checkHardening } from './rules/hardening.mjs';
 import { checkTrust } from './rules/trust.mjs';
+import { checkBoundary } from './rules/boundary.mjs';
 import { checkPipeline } from './rules/pipeline.mjs';
 import { loadConfig, applySuppressions, loadBaseline } from './suppress.mjs';
 import { score } from './score.mjs';
@@ -46,6 +47,7 @@ const CHECKERS = [
   ['lifecycle', checkLifecycle],
   ['outliers', checkOutliers],
   ['trust', checkTrust],
+  ['boundary', checkBoundary],
   ['pipeline', checkPipeline],
 ];
 
