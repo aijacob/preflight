@@ -10,7 +10,8 @@ function* all(code, re) {
   re.lastIndex = 0;
   let m;
   while ((m = re.exec(code))) {
-    if (!/^\s*(?:\/\/|\/?\*|#|--)/.test(code.slice(code.lastIndexOf('\n', m.index) + 1, m.index + 2))) yield m;
+    const start = code.lastIndexOf('\n', m.index) + 1;
+    if (!/^\s*(?:\/\/|\/?\*|#|--)/.test(code.slice(start, Math.min(start + 80, m.index + 2)))) yield m;
     if (!m[0]) re.lastIndex++;
   }
 }
@@ -121,7 +122,7 @@ export function boundaryChecks(code, { path, lang, senderChecked = false, keysEn
     if (/webhook/i.test(path) || /webhook/i.test(code)) {
       for (const m of all(code, ACK)) {
         const before = code.slice(Math.max(0, m.index - 1800), m.index);
-        if (!/webhook/i.test(path) && !/webhook|signature/i.test(before)) continue;
+        if (!/webhook/i.test(path) && !/webhook|signature/i.test(before.replace(/^\s*(?:\/\/|#).*$/gm, ''))) continue;
         const rest = restOfBlock(code, m.index + m[0].length);
         if (/^\s*;?\s*(?:return|break|continue)\b/.test(rest) || KEEPS.test(before) || !WORKS.test(rest)) continue;
         add('webhook-answered-first', m.index, 'The sender is told all is well before anything is stored.');
