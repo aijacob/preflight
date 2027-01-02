@@ -14,6 +14,10 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 - Do side views (history panels, @mentions and other notifications, previews, webhooks) show only records the viewer could open directly?
 - Can a delegated permission reach full control: configuring SSO or an identity provider, choosing a default role above the editor's own, editing one's own role or teams, or minting API keys with an API key?
 - Is a feature switched off in settings also refused by its API, not only hidden in the UI?
+- Can someone with "manage users" change teams, groups or their own membership, and so reach records their role was never given?
+- Can a record be edited, merged or deleted by someone who cannot see everything attached to it (a contact with conversations in other teams)?
+- Do list and search responses leak personal things: other people's drafts, private views, saved replies, notes?
+- Who becomes the administrator of a fresh install? Setup must ask for a code that only the person at the server can read, and must not reopen when the users table is empty.
 
 ## Business logic
 
@@ -21,6 +25,8 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 - Can two concurrent requests both pass a check-then-act (double spend, double redeem, two accepts of one invite, overselling stock)?
 - Are dedupe, find-or-create and numbering race-free (a unique key with insert-on-conflict, a sequence or counter row) rather than a SELECT before the insert or MAX()+1? Webhook providers retry concurrently.
 - Do background jobs carry a lease so a crash or timeout can't leave them "running" forever, and do poll cursors only move past items that were stored?
+- Is an incoming webhook stored before it is answered? After a 200 the sender never tries again, so a crash in between loses the event.
+- When an outgoing send ends in a timeout or a dropped connection, is the result treated as unknown? A blind retry sends the message, refund or order twice. Use the provider's idempotency key, or look for the echo first.
 - Can one malformed input (a NUL byte, invalid UTF-8, an unknown charset) fail storage on every retry and block a queue or mailbox for good?
 - Are negative, zero, huge, fractional or non-numeric quantities and prices rejected on the server?
 - Are plan limits, credits and feature gates read from the server at the moment of use, with one atomic check for counted limits?
@@ -32,6 +38,9 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 - Does login start a new session, and do logout, password change and "sign out everywhere" revoke existing sessions and refresh tokens?
 - When a member is removed or a role is lowered, does access end immediately, including for long-lived tokens and open WebSocket connections?
 - Are tokens compared in constant time, generated with a cryptographic random source and stored hashed when they act like passwords?
+- Do sensitive changes ask for the password again, and a current code when two-step verification is on: turning it off, new recovery codes, a new email, a new API key?
+- Does starting two-step setup leave the working secret alone until a code from the new one is accepted? If it does not, opening the setup page switches protection off.
+- Do API keys have an end date, a limit on what they may do, and no more rights than the person who made them?
 - Is a one-time token (magic link, invite, reset) redeemed atomically, by a conditional delete or update whose affected-row count is checked?
 - Does changing a user's email or phone need broad access and end the magic-link, portal and reset sessions tied to the old address?
 - Does OAuth check `state`, use exact redirect URIs and avoid linking accounts by unverified email?
@@ -39,8 +48,11 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 ## Identity and channel trust
 
 - Are accounts and contacts linked only on identity the channel verified? Not an email typed into a chat widget, not an email sent next to an HMAC-signed user id but outside the signature, not a Reply-To header, not someone else's shared contact card, and not fields a chatbot user can set through an AI tool.
+- Is the From address of an incoming email checked (SPF, DKIM or DMARC from the Authentication-Results header your own server added) before the mail joins someone's record or thread?
+- Are ids from a channel stored with the page, account or workspace they belong to? The same number can mean another person in another account.
 - Are relayed messages (a no-reply sender with Reply-To) labelled as unverified and kept out of existing threads?
 - Is the client IP taken from the hops your own proxies add (right side of X-Forwarded-For), not the leftmost entry the client writes?
+- Are proxies named in a setting, rather than every private address counting as one? Containers and published Docker ports reach the app from private addresses too.
 - Are secrets kept out of request URLs that error messages print (Telegram puts the bot token in the path)?
 
 ## Data isolation and lifecycle
@@ -49,6 +61,8 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 - Are cache keys, file paths and object storage keys scoped so one tenant cannot read another's entry by guessing?
 - Does deleting a user, team or record remove it everywhere it was copied (search, caches, exports, backups policy, third-party tools)?
 - Do exports and restores respect the permissions of the person who runs them?
+- Do outgoing webhooks and integrations send only what the receiver needs, without private notes, raw HTML, survey links or tokens?
+- Are backups encrypted or readable only by the owner, and do uploads belong to them too?
 
 ## Injection
 
@@ -73,6 +87,10 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 - Is every tool the model can call limited to what the current user is allowed to do, with the user's identity checked inside the tool, not taken from the model?
 - Is model output ever executed, inserted as raw HTML, used to build a query or a shell command, or used to pick a URL to fetch?
 - For MCP servers: are tool arguments validated, are shell and file tools restricted to an allowlist, and is the server authenticated when it is reachable over HTTP?
+- Does a suggestion or draft feature have tools that change things? Drafts should only be able to read; the change happens when a person sends or approves.
+- Are outside tools (MCP servers, HTTP actions) closed to customer-facing bots until someone opens them one by one?
+- Are tool arguments checked against the schema on the server, and does a tool that changes something run once per decision, also when the model or the job is retried?
+- Is the reason the model stopped checked? An answer cut off by the token limit or a content filter must not be sent, parsed or saved as if it were complete.
 - Are AI endpoints authenticated, rate limited per user and capped in tokens and spend?
 
 ## Files and uploads
@@ -100,6 +118,8 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 
 ## Secrets and cryptography
 
+- When a saved secret is shown as a mask, does changing the host, URL or issuer it is sent to need the secret again? Otherwise whoever edits the settings sends it to their own server. Test-connection buttons count too.
+- Who can change the public address of the app and the mail server? Sign-in links are built from one and travel through the other, so either is as good as an administrator account.
 - Are keys and passwords kept out of the code, the client bundle, logs, error messages, URLs and CI output?
 - Is randomness for tokens cryptographically secure, and is comparison of secrets constant-time?
 - Does encryption use an authenticated mode with a fresh nonce, and does a crypto failure stop the request instead of continuing unencrypted?
@@ -107,6 +127,7 @@ Questions to ask of the code, by class. The deep review briefs name the classes 
 ## Infrastructure, CI and supply chain
 
 - Do CI workflows avoid running untrusted pull request code with secrets (`pull_request_target`), pin third-party actions to a commit and keep token permissions minimal?
+- Is the base image, and the system inside it, still getting security fixes?
 - Do containers run as a non-root user without secrets baked into image layers?
 - Are dependency versions locked, and are known-vulnerable packages that the code actually imports upgraded first?
 - Are debug modes, admin consoles and database ports closed in production?

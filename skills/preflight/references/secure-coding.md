@@ -84,6 +84,26 @@ Full recipes: `fix-playbooks.md` section 9 (injection) and section 13 (uploads).
 
 ## 2. Authentication and sessions
 
+**First run.** A new server belongs to whoever reaches the setup page first
+unless setup asks for something only the owner has. Print a one-time code in the
+server log or read it from the environment, compare it in constant time, and
+never reopen setup because the users table is empty.
+
+**Two-step verification.** Store a new secret as pending and replace the working
+one only after a code from it is accepted. Ask for the password, and a current
+code when it is already on, before setup, disabling or new recovery codes.
+
+**Saved secrets in settings forms.** Showing a mask is right; keeping the stored
+value when the mask comes back is right only while the address stays the same.
+
+```js
+if (body.apiKey === MASK) body.apiKey = saved.apiKey                       // risky: body.baseUrl may be new
+if (body.apiKey === MASK) {                                                // safe
+  if (new URL(body.baseUrl).origin !== new URL(saved.baseUrl).origin) throw new BadRequest('Type the key again')
+  body.apiKey = saved.apiKey
+}
+```
+
 **JWT.** Pin the algorithm server-side; reject `alg: none`; never trust the alg
 from the token header. Verify, do not just decode. Validate `exp`, `iss`, `aud`.
 Short access-token lifetimes; a revocation path for refresh tokens.

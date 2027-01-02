@@ -9,7 +9,17 @@ Added
 - `deps/fresh-release`: a locked version published in the last three days. Known flaws on CISA's Known Exploited Vulnerabilities list are marked and listed first.
 - 18 more secret providers, 78 in all.
 - `--fix` deletes invisible characters from the files AI agents read, and adds a cooldown to Dependabot.
-- 282 rules in total. Checked on about 38 public repositories.
+- **Trust boundaries.** Eight rules from an outside audit of a production support desk. On that code before its fixes they point at 11 lines behind the reported problems; after the fixes they report nothing.
+  - `web/secret-follows-address`: a masked secret is restored although the host or URL it is sent to changed.
+  - `auth/open-first-setup`: the first visitor to a new server becomes its administrator.
+  - `auth/two-factor-replaced-early`: starting two-step setup overwrites the working secret and switches it off.
+  - `auth/private-peer-is-proxy`: X-Forwarded-For believed from any private address.
+  - `auth/inbound-email-unverified`: incoming mail matched to a person without an SPF, DKIM or DMARC result.
+  - `auth/api-key-never-ends`: the table for API keys has no expiry column.
+  - `payments/webhook-answered-first`: a webhook is answered before the event is stored.
+  - `infra/base-image-ended`: a container base past its end of life, with dates from endoflife.date (`node scripts/update-support-ends.mjs` refreshes them).
+- The attack-class questions, the deep review passes and `secure-coding.md` cover the parts of that audit no pattern can see: reauthentication, team membership, drafts in lists, what outgoing webhooks carry, unclear send results, AI drafts with write tools, cut-off answers, and who can change the public address or mail server.
+- 290 rules in total. Checked on about 38 public repositories, and the eight trust boundary rules on 17 large open-source apps.
 - `references/secure-coding.md`: a write-time secure-coding companion to the audit. Covers input-into-sink (SQLi, XSS, SSRF, SSTI, deserialization, path traversal, uploads), auth and sessions, authorization (IDOR/BOLA, BFLA, mass assignment), CSRF and CORS, secrets and supply chain, transport and infra, mobile and game clients, and AI-app input/output handling, each cross-linked to the matching `fix-playbooks.md` recipe and `framework-defaults.md` note. Reached from a new row in the skill's mode table for writing new code or reviewing a diff before merge.
 
 ## 1.3.0 (2026-12-21)
