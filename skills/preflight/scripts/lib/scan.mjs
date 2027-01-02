@@ -28,7 +28,7 @@ import { score } from './score.mjs';
 import { buildChecklist, checklistSummary, compare, loadPrevious } from './checklist.mjs';
 import { SEVERITY_RANK, sha } from './util.mjs';
 
-export const VERSION = '1.3.0';
+export const VERSION = '1.4.0';
 
 const CHECKERS = [
   ['secrets', checkSecrets],
